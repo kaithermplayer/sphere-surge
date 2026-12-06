@@ -48,7 +48,7 @@ const ring = (n) => Array.from({ length: n }, (_, i) => [0, i * 360 / n]);
 const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) * gap, 0]);
 
 export const CLASSES = {
-  basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer'], '', { recoil: .5 }),
+  basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer' ,'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
     { bw: 1.5, bl: 1.35, pellets: 6, spread: .05, reload: .2, dmg: .9, bspeed: 1.9, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
