@@ -510,6 +510,8 @@ export class Tank {
           // Gamma grows the hit radius over time. It changes area only, never bullet damage.
           gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 54 : size / 2,
           gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
+          gammaStartR: size / 2, gammaElapsed: 0,
+          gammaDuration: c.gamma > 0 ? Math.max(0, (54 - size / 2) / Math.max(c.gamma * 6 / c.bspeed, .0001)) : 0,
           dead: false, hex: this.bulletHex, i: 0,
         });
       }
@@ -864,11 +866,13 @@ export function update(dt, inp) {
     b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
     if (b.life <= 0 || Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA) { b.dead = true; continue; }
     if (b.gamma > 0) {
-      // Faster bullet classes grow more slowly; gamma controls growth speed and final size.
-      // The final radius is capped at 60 units (the half-width of the centre courtyard).
-      b.r = Math.min(b.gammaMaxR, b.r + b.gammaGrow * dt);
+      // Ease in, grow fastest through the middle, then ease out to the same size cap.
+      b.gammaElapsed += dt;
+      const progress = b.gammaDuration > 0 ? Math.min(1, b.gammaElapsed / b.gammaDuration) : 1;
+      const curve = progress * progress * (3 - 2 * progress); // smoothstep S-curve
+      b.r = b.gammaStartR + (b.gammaMaxR - b.gammaStartR) * curve;
       b.size = b.r * 2;
-      if (b.r >= b.gammaMaxR) { b.dead = true; continue; } // pop as soon as max size is reached
+      if (progress >= 1) { b.dead = true; continue; } // pop as soon as max size is reached
     }
     const r = b.r;
     if (touchesWall(b.x, b.z, r)) { b.dead = true; continue; }       // walls stop bullets
