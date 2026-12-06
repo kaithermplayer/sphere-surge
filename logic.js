@@ -43,7 +43,7 @@ function mk(name, barrels, lvl, nxt, desc, o = {}) {
   return Object.assign({
     name, barrels, lvl, nxt, desc, admin: false,
     bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
-    bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
+    bsize: 1, pen: 1, hp: 1, speed: 3.5, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
   }, o);
 }
 const fan = (n, total) => Array.from({ length: n }, (_, i) => [0, -total / 2 + i * total / (n - 1)]);
@@ -53,7 +53,7 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer' ,'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 7, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
