@@ -38,7 +38,7 @@ export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
 // ---------------------------------------------------------------------------
 function mk(name, barrels, lvl, nxt, desc, o = {}) {
   return Object.assign({
-    name, barrels, lvl, nxt, desc,
+    name, barrels, lvl, nxt, desc, admin: false,
     bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
     bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, recoil: .35, spikes: 0, size: 1, life: 2.2,
   }, o);
@@ -49,9 +49,12 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer'], '', { recoil: .5 }),
+  STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .05, reload: .2, dmg: .9, bspeed: 1.9, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
+  // ----- level 100
   spammer: mk('Spammer', [[0, 0]], 15, ['streamer', 'shotgun'], 'rapid spray',
     { bw: .95, bl: 1.3, spread: .07, reload: .3, dmg: .42, bspeed: 1.05, bsize: .7, pen: .5, recoil: .2 }),
   rammer: mk('Rammer', [], 15, ['juggernaut', 'berserker'], 'spikes, no gun',
@@ -94,7 +97,7 @@ export const CLASSES = {
   deca: mk('Deca', ring(10), 90, ['ultra'], 'ten directions',
     { bw: .42, bl: 1.4, reload: .85, dmg: .5, bsize: .78, pen: .9, hp: 1.25, size: 1.12, recoil: 0, life: 1.6 }),
   devastator: mk('Devastator', [[0, 0]], 90, [], 'the ultimate shotgun',
-    { bw: 1.5, bl: 1.35, pellets: 14, spread: .45, reload: 2.8, dmg: .6, bspeed: 1.2, bsize: .9, pen: 2.4, recoil: 62, life: 1.1, size: 1.2, hp: 1.3 }),
+    { bw: 1.5, bl: 1.35, pellets: 4, spread: .05, reload: 8.0, dmg: .9, bspeed: 1.8, bsize: 3.0, pen: 2.4, recoil: 32, life: 1.0, size: 1.2, hp: .75 }),
   // ----- level 100
   tempest: mk('Tempest', row(7, .4), 100, [], 'a storm of bullets',
     { bw: .32, bl: 2.0, alt: true, spread: .07, reload: .07, dmg: .4, bspeed: 1.2, bsize: .6, pen: .65, recoil: .1, life: 1.8, hp: 1.2, size: 1.1 }),
@@ -103,7 +106,7 @@ export const CLASSES = {
     { hp: 4.5, speed: 1.5, body: 14, spikes: 14, size: 1.7, recoil: 0 }),
   // ----- level 130
   ultra: mk('ULTRA', ring(16), 130, [], 'fires everywhere',
-    { bw: .4, bl: 1.3, spread: .02, reload: .9, dmg: .5, bsize: .72, pen: 1.08, hp: 1.5, size: 1.2, recoil: 0, life: 1.5 }),
+    { bw: .4, bl: 1.3, spread: .02, reload: .9, dmg: .5, bsize: .72, pen: 1.08, hp: .9, size: 1.2, recoil: 0, life: 1.5 }),
 };
 
 export function hsv(h, s, v) {
@@ -424,7 +427,11 @@ export class Tank {
     this.muzzleLen = .35 + c.bl;
   }
   need() { return xpNeed(this.level); }
-  evolveOptions() { return CLASSES[this.cls].nxt.filter((n) => CLASSES[n].lvl <= this.level); }
+  evolveOptions() {
+    return CLASSES[this.cls].nxt.filter((n) =>
+      CLASSES[n].lvl <= this.level && (this.isPlayer || !CLASSES[n].admin)
+    );
+ }
   canEvolve() { return this.evolveOptions().length > 0; }
   nextEvolveLevel() {
     const l = CLASSES[this.cls].nxt.map((n) => CLASSES[n].lvl);
