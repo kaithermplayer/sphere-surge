@@ -5,7 +5,7 @@ import * as Snd from './audio.js';
 import * as Menu from './menu.js';
 import * as Acc from './accounts.js';
 
-const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG } = L;
+const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG } = L;   // UPGRADE_NAMES: see L.upgradeName for melee tanks
 const ARENA = CFG.ARENA;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -899,13 +899,18 @@ const UPG_TIPS = {
   move: 'Move faster.',
   bhealth: 'Bullet health: the BIG one. Stronger bullets win clashes with enemy bullets AND hit much harder.',
 };
+// melee tanks (no guns) read the same two stats differently
+const UPG_TIPS_MELEE = {
+  damage: 'Body damage: how hard your body hits shapes and other tanks.',
+  bhealth: 'Health regen: the more you put in, the faster you heal (and healing starts sooner).',
+};
 const upgList = $('upgList');
 const upgRows = UPGRADES.map((k, i) => {
   const b = document.createElement('button');
   b.type = 'button';
   b.title = UPG_TIPS[k];
   const kb = document.createElement('span'); kb.className = 'k'; kb.textContent = String(i + 1);
-  const nm = document.createElement('span'); nm.textContent = UPGRADE_NAMES[i];
+  const nm = document.createElement('span'); nm.textContent = UPGRADE_NAMES[i];   // renamed per tank in updateHUD
   const pipBox = document.createElement('span'); pipBox.className = 'pips';
   const pips = [];
   for (let n = 0; n < MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = 'pip'; pipBox.appendChild(pe); pips.push(pe); }
@@ -913,7 +918,7 @@ const upgRows = UPGRADES.map((k, i) => {
   b.appendChild(kb); b.appendChild(nm); b.appendChild(pipBox);
   b.addEventListener('click', () => { if (phase === 'playing' && player.upgrade(k)) Snd.upgrade(); b.blur(); });
   upgList.appendChild(b);
-  return { b, pips, cnt };
+  return { b, nm, pips, cnt, k };
 });
 
 // ---- tank pictures for the evolve cards: a top-down drawing built from the class data ----
@@ -953,7 +958,7 @@ function renderEvoPanel() {
   cache.set('evoKey', key);
   const box = $('evoCards');
   box.innerHTML = '';
-  const cur = CLASSES[p.cls], nxt = cur.nxt;
+  const cur = CLASSES[p.cls], nxt = p.evolveChoices();       // admin-only tanks (STORM) are left out for everyone else
   setText('evoNote', nxt.length ? '' : 'This is the final form of this branch.');
   nxt.forEach((c) => {
     const cl = CLASSES[c];
@@ -1009,7 +1014,7 @@ function updateHUD() {
 
   // upgrades (+ a red badge on the panel when you have points to spend)
   const cap = G.bypass ? 9999 : MAX_UPG;
-  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + cap;
+  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + cap + '|' + (p.melee ? 'm' : 'g');
   if (cache.get('upg') !== key) {
     cache.set('upg', key);
     setText('upgHead', `Upgrade points: ${p.points}`);
@@ -1020,6 +1025,8 @@ function updateHUD() {
     $('upgBadge2').classList.toggle('hidden', p.points === 0);
     UPGRADES.forEach((k, i) => {
       const r = upgRows[i], v = p.upg[k];
+      r.nm.textContent = L.upgradeName(i, p.melee);
+      r.b.title = (p.melee && UPG_TIPS_MELEE[k]) || UPG_TIPS[k];
       r.b.disabled = p.points === 0 || v >= cap;
       r.pips.forEach((el, n) => el.classList.toggle('on', n < v));
       r.cnt.textContent = v > MAX_UPG ? String(v) : '';
