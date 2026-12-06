@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // usernames/{lowercaseName} -> { uid }   (one doc per taken username, makes names unique)
+    match /usernames/{name} {
+      allow get: if true;       // needed to check if a name is free; list is blocked so names can't be scraped
+      allow list: if false;
+      allow create: if request.auth != null
+                    && name.matches('^[a-z0-9_]{3,14}$')
+                    && request.resource.data.keys().hasOnly(['uid'])
+                    && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // users/{uid} -> public profile + stats (public read so leaderboards / friends can come later)
+    match /users/{uid} {
+      allow read: if true;
+
+      allow create: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.usernameLower.matches('^[a-z0-9_]{3,14}$')
+                    && request.resource.data.username.lower() == request.resource.data.usernameLower
+                    && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid
+                    && request.resource.data.bestScore == 0
+                    && request.resource.data.totalKills == 0
+                    && request.resource.data.gamesPlayed == 0;
+
+      allow update: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.username == resource.data.username
+                    && request.resource.data.usernameLower == resource.data.usernameLower
+                    && request.resource.data.bestScore >= resource.data.bestScore
+                    && request.resource.data.bestLevel >= resource.data.bestLevel
+                    && request.resource.data.totalKills >= resource.data.totalKills
+                    && request.resource.data.totalKills - resource.data.totalKills <= 5000
+                    && request.resource.data.gamesPlayed >= resource.data.gamesPlayed
+                    && request.resource.data.gamesPlayed - resource.data.gamesPlayed <= 1;
+
+      allow delete: if false;
+    }
+  }
+}
