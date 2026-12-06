@@ -50,7 +50,7 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer' ,'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .2, dmg: .9, bspeed: 1.9, gamma: 10, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
@@ -509,7 +509,7 @@ export class Tank {
           bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
           // Gamma grows the hit radius over time. It changes area only, never bullet damage.
           gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 60 : size / 2,
-          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
+          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / Math.max(sp, 1)) : 0,
           dead: false, hex: this.bulletHex, i: 0,
         });
       }
