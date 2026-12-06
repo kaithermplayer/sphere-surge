@@ -9,7 +9,7 @@ export const CFG = {
   CENTER_HALF: 60,     // the courtyard's four L-shaped walls sit at (+-60, +-60)
   NUM_BOTS: 12,
   MAX_BOTS: 80,
-  MAX_BULLETS: 420,
+  MAX_BULLETS: 800,
   MAX_LEVEL: 200,
   POINT_LEVELS: 60,    // you earn an upgrade point on every level up to this level
   SPIN_SPEED: 4.2,     // radians per second when Spin is on (clockwise)
