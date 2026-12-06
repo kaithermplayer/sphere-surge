@@ -40,7 +40,7 @@ function mk(name, barrels, lvl, nxt, desc, o = {}) {
   return Object.assign({
     name, barrels, lvl, nxt, desc, admin: false,
     bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
-    bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, recoil: .35, spikes: 0, size: 1, life: 2.2,
+    bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
   }, o);
 }
 const fan = (n, total) => Array.from({ length: n }, (_, i) => [0, -total / 2 + i * total / (n - 1)]);
@@ -50,7 +50,7 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer' ,'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .2, dmg: 1.0, bspeed: 1.9, bsize: 3.15, pen: 2.4, recoil: 12, life: 2.8, size: 1.2, hp: .75, admin: true }),
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .2, dmg: .9, bspeed: 1.9, gamma: 10, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
@@ -168,7 +168,7 @@ function nearPlayer(x, z, extra = 4) {
 
 export function addPopup(msg) {
   G.popups.unshift({ msg, expires: G.t + 3 });
-  G.popups.length = Math.min(G.popups.length, 3);
+  G.popups.length = Math.min(G.popups.length, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +442,7 @@ export class Tank {
     this.cls = cls; this.clsVer++;
     this.recalc();
     this.hp = Math.max(this.hp, this.maxHp * Math.max(ratio, .6));
-    if (this.isPlayer) { addPopup(`EVOLVED INTO ${CLASSES[cls].name.toUpperCase()}!`); emit({ t: 'evolve' }); }
+    if (this.isPlayer) { emit({ t: 'evolve' }); }
   }
   combatLeft() { return Math.max(0, this.combatUntil - G.t); }
   canReset() { return !this.dead && this.combatLeft() <= 0; }
@@ -454,11 +454,10 @@ export class Tank {
     this.points = this.pointsTotal;
     this.recalc();
     this.hp = Math.min(this.maxHp, Math.max(this.hp, this.maxHp * .6));
-    if (this.isPlayer) { addPopup('RESET - all upgrade points refunded'); emit({ t: 'reset' }); }
+    if (this.isPlayer) { emit({ t: 'reset' }); }
     return true;
   }
   gainXp(amt, reason = '') {
-    if (this.isPlayer && amt >= 1) addPopup(`+${Math.floor(amt).toLocaleString('en-US')} XP   ${reason}`);
     this.xp += amt; this.totalXp += amt;
     while (this.level < CFG.MAX_LEVEL && this.xp >= this.need()) {
       this.xp -= this.need(); this.level++;
@@ -507,7 +506,11 @@ export class Tank {
         } else a = base + rand(-c.spread, c.spread);
         bullets.push({
           owner: this, x: mx, y: .6 * sf, z: mz, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
-          bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life, dead: false, hex: this.bulletHex, i: 0,
+          bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
+          // Gamma grows the hit radius over time. It changes area only, never bullet damage.
+          gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 60 : size / 2,
+          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
+          dead: false, hex: this.bulletHex, i: 0,
         });
       }
       this.vx -= sb * recoil; this.vz -= cb * recoil;
@@ -532,7 +535,11 @@ export function killTank(t, killer) {
   t.dead = true;
   t.killedBy = killer ? killer.label : 'a shape';
   if (t.isPlayer || nearPlayer(t.px, t.pz)) emit({ t: 'tankPop', x: t.px, z: t.pz, r: t.radius, hex: t.bodyHex, mine: t.isPlayer });
-  if (killer && !killer.dead) { killer.gainXp(25 + t.totalXp * .5, `Killed ${t.label}`); killer.kills++; }
+  if (killer && !killer.dead) {
+    killer.gainXp(25 + t.totalXp * .5);
+    killer.kills++;
+    if (killer.isPlayer) addPopup(`KILL! ${t.label}`);
+  }
   const i = tanks.indexOf(t);
   if (i >= 0) tanks.splice(i, 1);
   if (!t.isPlayer && !t.admin) G.respawns.push({ when: G.t + 5, kind: 'bot' });
@@ -588,7 +595,6 @@ export function adminGivePoints(n) {
   n = Math.floor(Number(n));
   if (!(n > 0) || player.dead) return false;
   player.points += Math.min(n, 100000); player.pointsTotal += Math.min(n, 100000);
-  addPopup(`+${Math.min(n, 100000)} upgrade points`);
   return true;
 }
 // spawn `count` bots near the player with `xp` XP; cls = a class key, or 'random' for normal bot behaviour
@@ -857,6 +863,13 @@ export function update(dt, inp) {
   for (const b of bullets) {
     b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
     if (b.life <= 0 || Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA) { b.dead = true; continue; }
+    if (b.gamma > 0) {
+      // Faster bullet classes grow more slowly; gamma controls growth speed and final size.
+      // The final radius is capped at 60 units (the half-width of the centre courtyard).
+      b.r = Math.min(b.gammaMaxR, b.r + b.gammaGrow * dt);
+      b.size = b.r * 2;
+      if (b.r >= b.gammaMaxR) { b.dead = true; continue; } // pop as soon as max size is reached
+    }
     const r = b.r;
     if (touchesWall(b.x, b.z, r)) { b.dead = true; continue; }       // walls stop bullets
     const dmg = b.bh * b.dpb;                                        // damage = current bullet health x damage-per-health
