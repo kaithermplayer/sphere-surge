@@ -508,7 +508,7 @@ export class Tank {
           owner: this, x: mx, y: .6 * sf, z: mz, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
           bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
           // Gamma grows the hit radius over time. It changes area only, never bullet damage.
-          gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 60 : size / 2,
+          gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 54 : size / 2,
           gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
           dead: false, hex: this.bulletHex, i: 0,
         });
@@ -877,7 +877,17 @@ export function update(dt, inp) {
     for (const s of shapesNear(b.x, b.z, r + MAX_SHAPE_R, nearBullet)) {
       if (s.dead) continue;
       const m = s.radius + r, dx = s.x - b.x, dz = s.z - b.z;
-      if (dx * dx + dz * dz < m * m) { hurtShape(s, dmg, b.owner); hit = true; break; }
+      if (dx * dx + dz * dz < m * m) {
+        const shapeHp = s.hp;
+        hurtShape(s, dmg, b.owner);
+        // If this bullet destroys the food, it can pass through by spending the
+        // equivalent amount of bullet health. Otherwise the impact stops it.
+        if (dmg >= shapeHp && b.dpb > 0) {
+          b.bh -= shapeHp / b.dpb;
+          if (b.bh <= 0) hit = true;
+        } else hit = true;
+        break;
+      }
     }
     if (!hit) {
       for (const t of liveTanks) {
