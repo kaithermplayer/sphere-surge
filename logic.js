@@ -43,7 +43,7 @@ function mk(name, barrels, lvl, nxt, desc, o = {}) {
   return Object.assign({
     name, barrels, lvl, nxt, desc, admin: false,
     bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
-    bsize: 1, pen: 1, hp: 1, speed: 3.5, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
+    bsize: 1, pen: 1, hp: 1, speed: 1.85, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
   }, o);
 }
 const fan = (n, total) => Array.from({ length: n }, (_, i) => [0, -total / 2 + i * total / (n - 1)]);
