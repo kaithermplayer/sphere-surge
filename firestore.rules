@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- helpers ----
+    function myName() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower;
+    }
+    // The owner is whoever has a staff document with role "owner". Create that one yourself in the Firebase console.
+    function isOwner() {
+      return request.auth != null
+          && get(/databases/$(database)/documents/staff/$(myName())).data.role == 'owner';
+    }
+
+    // usernames/{lowercaseName} -> { uid }   (one doc per taken username, makes names unique)
+    match /usernames/{name} {
+      allow get: if true;       // needed to check if a name is free; list is blocked so names can't be scraped
+      allow list: if false;
+      allow create: if request.auth != null
+                    && name.matches('^[a-z0-9_]{3,14}$')
+                    && request.resource.data.keys().hasOnly(['uid'])
+                    && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // staff/{lowercaseUsername} -> { role: "owner" | "admin" | "tester" }
+    // A player can read only their own entry. The owner can read / add / change / remove admin and tester entries
+    // (from the Owner panel) but can never touch an "owner" entry; those are made by hand in the console.
+    match /staff/{name} {
+      allow get: if request.auth != null && (myName() == name || isOwner());
+      allow list: if isOwner();
+      allow create: if isOwner()
+                    && request.resource.data.keys().hasOnly(['role', 'updatedAt'])
+                    && request.resource.data.role in ['admin', 'tester'];
+      allow update: if isOwner()
+                    && resource.data.role != 'owner'
+                    && request.resource.data.keys().hasOnly(['role', 'updatedAt'])
+                    && request.resource.data.role in ['admin', 'tester'];
+      allow delete: if isOwner() && resource.data.role != 'owner';
+    }
+
+    // users/{uid} -> public profile + stats (public read so leaderboards / friends can come later)
+    match /users/{uid} {
+      allow read: if true;
+
+      allow create: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'bestScore', 'bestLevel', 'totalKills', 'gamesPlayed', 'createdAt', 'updatedAt'])
+                    && request.resource.data.usernameLower.matches('^[a-z0-9_]{3,14}$')
+                    && request.resource.data.username.lower() == request.resource.data.usernameLower
+                    && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid
+                    && request.resource.data.bestScore == 0
+                    && request.resource.data.totalKills == 0
+                    && request.resource.data.gamesPlayed == 0;
+
+      // the player updating their own stats (they cannot touch "verified")
+      allow update: if request.auth != null && request.auth.uid == uid
+                    && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'bestScore', 'bestLevel', 'totalKills', 'gamesPlayed', 'createdAt', 'updatedAt', 'verified'])
+                    && request.resource.data.username == resource.data.username
+                    && request.resource.data.usernameLower == resource.data.usernameLower
+                    && request.resource.data.get('verified', false) == resource.data.get('verified', false)
+                    && request.resource.data.bestScore >= resource.data.bestScore
+                    && request.resource.data.bestLevel >= resource.data.bestLevel
+                    && request.resource.data.totalKills >= resource.data.totalKills
+                    && request.resource.data.totalKills - resource.data.totalKills <= 5000
+                    && request.resource.data.gamesPlayed >= resource.data.gamesPlayed
+                    && request.resource.data.gamesPlayed - resource.data.gamesPlayed <= 1;
+
+      // the owner giving / removing the blue check, and nothing else
+      allow update: if isOwner()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified']);
+
+      allow delete: if false;
+    }
+  }
+}
