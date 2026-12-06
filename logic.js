@@ -50,7 +50,7 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer' ,'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .05, reload: .2, dmg: .9, bspeed: 1.9, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .2, dmg: .9, bspeed: 1.9, bsize: 3.15, pen: 2.4, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
@@ -97,7 +97,7 @@ export const CLASSES = {
   deca: mk('Deca', ring(10), 90, ['ultra'], 'ten directions',
     { bw: .42, bl: 1.4, reload: .85, dmg: .5, bsize: .78, pen: .9, hp: 1.25, size: 1.12, recoil: 0, life: 1.6 }),
   devastator: mk('Devastator', [[0, 0]], 90, [], 'the ultimate shotgun',
-    { bw: 1.5, bl: 1.35, pellets: 4, spread: .05, reload: 8.0, dmg: .9, bspeed: 1.8, bsize: 3.0, pen: 2.4, recoil: 32, life: 1.0, size: 1.2, hp: .75 }),
+    { bw: 1.5, bl: 1.35, pellets: 4, spread: .03, reload: 8.0, dmg: .9, bspeed: 1.8, bsize: 3.0, pen: 2.4, recoil: 32, life: 1.0, size: 1.2, hp: .75 }),
   // ----- level 100
   tempest: mk('Tempest', row(7, .4), 100, [], 'a storm of bullets',
     { bw: .32, bl: 2.0, alt: true, spread: .07, reload: .07, dmg: .4, bspeed: 1.2, bsize: .6, pen: .65, recoil: .1, life: 1.8, hp: 1.2, size: 1.1 }),
