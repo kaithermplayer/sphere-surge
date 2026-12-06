@@ -509,7 +509,7 @@ export class Tank {
           bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
           // Gamma grows the hit radius over time. It changes area only, never bullet damage.
           gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 60 : size / 2,
-          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / Math.max(sp, 1)) : 0,
+          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
           dead: false, hex: this.bulletHex, i: 0,
         });
       }
