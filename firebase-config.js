@@ -1,11 +1,10 @@
-// Paste your Firebase web-app config here (Firebase console > Project settings > Your apps > Web app > "Config").
-// These values are NOT secrets: they only identify your project. Security comes from firestore.rules.
-// While the values below are placeholders, the game runs normally and everyone plays as a guest.
+// Firebase web-app config. These values are NOT secrets: they only identify the project.
+// Security comes from the Firestore rules (firestore.rules), not from hiding this file.
 export const FIREBASE_CONFIG = {
-  apiKey: 'PASTE_API_KEY',
-  authDomain: 'PASTE_PROJECT_ID.firebaseapp.com',
-  projectId: 'PASTE_PROJECT_ID',
-  storageBucket: 'PASTE_PROJECT_ID.appspot.com',
-  messagingSenderId: 'PASTE_SENDER_ID',
-  appId: 'PASTE_APP_ID',
+  apiKey: 'AIzaSyCn0JG8-PGrwdIt6uobj6WHUwk_BlL4VN8',
+  authDomain: 'sphere-siege.firebaseapp.com',
+  projectId: 'sphere-siege',
+  storageBucket: 'sphere-siege.firebasestorage.app',
+  messagingSenderId: '771250248176',
+  appId: '1:771250248176:web:bcf75184f178ee7cade535',
 };
