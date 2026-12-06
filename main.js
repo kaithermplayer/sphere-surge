@@ -574,7 +574,7 @@ function toggleAuto() { if (phase !== 'playing') return; G.auto = !G.auto; Snd.t
 function toggleSpin() { if (phase !== 'playing') return; spin = !spin; Snd.toggle(spin); }
 function toggleFlip() { if (phase !== 'playing') return; flip = !flip; Snd.toggle(flip); }
 function toggleMap() { const hidden = $('mapWrap').classList.toggle('hidden'); Snd.toggle(!hidden); }
-function toggleMute() { const m = Snd.toggleMute(); L.addPopup(m ? 'Sound muted (M)' : 'Sound on'); if (!m) Snd.click(); }
+function toggleMute() { const m = Snd.toggleMute(); if (!m) Snd.click(); }
 function setEvoOpen(open, quiet = false) {
   if (open === evoOpen) return;
   evoOpen = open;
