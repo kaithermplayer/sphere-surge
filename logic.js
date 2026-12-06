@@ -23,6 +23,9 @@ const MAX_SHAPE_R = 4.3;   // radius of the biggest shape (used for grid look-up
 
 export const UPGRADES = ['health', 'damage', 'bspeed', 'reload', 'move', 'bhealth'];
 export const UPGRADE_NAMES = ['Health', 'Damage', 'Bullet Speed', 'Reload', 'Move Speed', 'Bullet Health'];
+// Melee tanks (no barrels) use two of the stats differently, so those rows are renamed for them.
+export const UPGRADE_NAMES_MELEE = ['Health', 'Body Damage', 'Bullet Speed', 'Reload', 'Move Speed', 'Health Regen'];
+export const upgradeName = (i, melee) => (melee ? UPGRADE_NAMES_MELEE : UPGRADE_NAMES)[i];
 export const MAX_UPG = 12;
 
 // XP needed to go from level L to L+1. The sum for levels 1..199 is about 3.5 million.
@@ -423,19 +426,26 @@ export class Tank {
     this.bspeed = (24 + 3 * u.bspeed) * c.bspeed;
     this.reload = Math.max(.045, .55 * Math.pow(.88, u.reload) * c.reload);
     this.speed = Math.max(7, 12 + .8 * u.move - .03 * lv) * c.speed;
-    this.bodyDmg = 10 * c.body;
+    // Melee tanks (no barrels): the Damage stat becomes Body Damage and the Bullet Health stat becomes Health Regen.
+    this.melee = c.barrels.length === 0;
+    this.bodyDmg = 10 * c.body * (this.melee ? (1 + .16 * u.damage) * (1 + .002 * (lv - 1)) : 1);
+    const rg = this.melee ? u.bhealth : 0;                         // regen points (only melee tanks can spend them)
+    this.regen = Math.min(.4, .01 + .008 * rg);                    // share of max health healed per second (was a flat 3%)
+    this.regenDelay = Math.max(1.5, 6 - .25 * rg);                 // seconds without damage before healing starts (was 5)
     this.barrels = c.barrels;
     this.muzzleLen = .35 + c.bl;
   }
   need() { return xpNeed(this.level); }
+  // every evolution this tank can see (admin-only tanks like STORM are hidden unless G.staff allows them)
+  evolveChoices() {
+    return CLASSES[this.cls].nxt.filter((n) => !CLASSES[n].admin || (this.isPlayer && G.staff));
+  }
   evolveOptions() {
-    return CLASSES[this.cls].nxt.filter((n) =>
-      CLASSES[n].lvl <= this.level && (!CLASSES[n].admin || (this.isPlayer && G.staff))
-    );
- }
+    return this.evolveChoices().filter((n) => CLASSES[n].lvl <= this.level);
+  }
   canEvolve() { return this.evolveOptions().length > 0; }
   nextEvolveLevel() {
-    const l = CLASSES[this.cls].nxt.map((n) => CLASSES[n].lvl);
+    const l = this.evolveChoices().map((n) => CLASSES[n].lvl);
     return l.length ? Math.min(...l) : null;
   }
   evolve(cls) {
@@ -804,7 +814,7 @@ export function update(dt, inp) {
         } else t.stuck = 0;
       }
     }
-    if (G.t - t.lastHit > 5 && t.hp < t.maxHp) t.hp = Math.min(t.maxHp, t.hp + t.maxHp * .03 * dt);   // slow regen
+    if (t.hp < t.maxHp && G.t - t.lastHit > t.regenDelay) t.hp = Math.min(t.maxHp, t.hp + t.maxHp * t.regen * dt);   // slow regen
   }
 
   // loaded shapes drift and spin (unloaded shapes stay frozen)
