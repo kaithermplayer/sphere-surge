@@ -10,7 +10,7 @@ export const CFG = {
   NUM_BOTS: 12,
   MAX_BOTS: 80,
   MAX_BULLETS: 800,
-  MAX_LEVEL: 200,
+  MAX_LEVEL: 10000,
   POINT_LEVELS: 60,    // you earn an upgrade point on every level up to this level
   SPIN_SPEED: 4.2,     // radians per second when Spin is on (clockwise)
   COMBAT_TIME: 15,     // seconds after shooting / being hit by a tank before you can Reset
