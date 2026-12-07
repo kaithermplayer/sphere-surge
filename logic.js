@@ -35,7 +35,7 @@ export const MAX_UPG = 12;
 // Railgun energy bar tuning (Charge Speed reads as upg.reload, Beam Power as upg.bhealth)
 export const RAIL = {
   COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
-  COST_MAX: 1 / 6,      // ...and with Charge Speed maxed (MAX_UPG, so raising MAX_UPG later stretches this automatically)
+  COST_MAX: 1 / 3.5,      // ...and with Charge Speed maxed (MAX_UPG, so raising MAX_UPG later stretches this automatically)
   CD_START: 2.0,        // seconds between shots with no upgrades
   CD_MAX: 1.0,           // ...and with Charge Speed maxed
   REGEN_DELAY: 2,       // seconds without firing before the bar refills
@@ -70,7 +70,7 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer', 'RAILGUN', 'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 2, life: 2.8, size: 1.2, hp: .75, admin: true }),
   // Energy-bar railgun: every shot costs part of the bar (1/2 with no upgrades, down to 1/6 at max Charge Speed) and fires a
   // hitscan beam that pierces everything in a line. Beam range comes from Bullet Speed, Beam Power sets how well the beam
   // punches through tanks with lots of Bullet Health (and how fast the bar refills).
