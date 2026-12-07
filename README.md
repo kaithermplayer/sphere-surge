@@ -1,4 +1,4 @@
-# Sphere Siege
+# TankOrb
 
 ## Controls
 | Action | Key |
