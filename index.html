@@ -151,6 +151,7 @@
   #hpFill.low { background: linear-gradient(#ff8d84, var(--red)); }
   #chargeWrap { left: 50%; bottom: 70px; transform: translateX(-50%); width: min(380px, 40vw); height: 14px; border-radius: 9px; background: var(--panel); border: 2px solid var(--outline); overflow: hidden; }
   #chargeFill { height: 100%; width: 0; background: linear-gradient(#bff6ff, #46c8ff); }
+  #chargeTicks { position: absolute; inset: 0; pointer-events: none; }
   #chargeWrap.full #chargeFill { background: linear-gradient(#fff, #ffe27a); }
   #hpText { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 600; text-shadow: 0 1px 2px #000; }
 
@@ -547,7 +548,7 @@
     <span id="combatText">Out of combat</span>
   </div>
 
-  <div id="chargeWrap" class="hidden" aria-label="Railgun charge"><div id="chargeFill"></div></div>
+  <div id="chargeWrap" class="hidden" aria-label="Railgun charge"><div id="chargeFill"></div><div id="chargeTicks"></div></div>
   <div id="hpWrap"><div id="hpFill"></div><div id="hpText"></div></div>
   <div id="crosshair" class="hidden"></div>
 

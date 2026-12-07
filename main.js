@@ -329,8 +329,8 @@ function updateFx(dt) {
       fx.mats[0].opacity = fx.mats[1].opacity = 1 - t;
     } else if (fx.kind === 'beam') {
       const k = 1 - t;
-      fx.outer.scale.set(.35 + 2.6 * k * k, .35 + 2.6 * k * k, 1);
-      fx.inner.scale.set(.12 + .9 * k, .12 + .9 * k, 1);
+      fx.outer.scale.set(.7 + 3.8 * k * k, .7 + 3.8 * k * k, 1);
+      fx.inner.scale.set(.25 + 1.4 * k, .25 + 1.4 * k, 1);
       fx.outerMat.opacity = k * .6;
       fx.innerMat.opacity = Math.min(1, k * 1.6);
     } else if (fx.kind === 'bullet') {
@@ -465,18 +465,18 @@ function syncTanks(dt) {
     v.g.scale.setScalar(t.sizeF);
     v.pivot.rotation.y = t.aim;
     if (v.orb) {
-      const ch = t.charge || 0;
+      const ch = t.charge || 0, ready = !!t.railReady;   // orb size follows the energy bar; the laser shows while a shot is ready
       v.orb.visible = ch > .03;
       if (v.orb.visible) {
-        v.orb.scale.setScalar((.25 + ch) * (1 + .1 * Math.sin(performance.now() * .04 * (1 + 3 * ch))));
-        v.orb.material.opacity = .4 + .6 * ch;
-        v.orb.material.color.setHex(ch > .98 ? 0xffffff : 0x9ff3ff);
+        v.orb.scale.setScalar((.25 + ch * .8) * (1 + .1 * Math.sin(performance.now() * .04 * (1 + 2 * ch))));
+        v.orb.material.opacity = (.3 + .5 * ch) * (ready ? 1 : .6);
+        v.orb.material.color.setHex(ready ? 0xffffff : 0x9ff3ff);
       }
-      v.laser.visible = ch > .05 && t.beamLen > 1;
+      v.laser.visible = ready && t.beamLen > 1;
       if (v.laser.visible) {                       // the group is scaled by the tank size, so undo that for the laser
-        const w = .1 * (1 + 2 * ch) / t.sizeF;
+        const w = .2 / t.sizeF;
         v.laser.scale.set(w, w, (t.beamLen - 1.5) / t.sizeF);
-        v.laser.material.opacity = .1 + .5 * ch * ch;
+        v.laser.material.opacity = .4;
       }
     }
     if (v.spikes.children.length) { v.spin += dt * 2.4; v.spikes.rotation.y = v.spin; }
@@ -1004,8 +1004,8 @@ const UPG_TIPS_MELEE = {
 // railguns: Bullet Speed = beam range, Reload = charge speed, Bullet Health = beam power
 const UPG_TIPS_RAIL = {
   bspeed: 'Beam range: how far the beam reaches.',
-  reload: 'Charge speed: the beam charges faster (down to about 1.8 s).',
-  bhealth: 'Beam power: the BIG one. The beam hits much harder.',
+  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/6) and you can fire again sooner (down to 0.5 s).',
+  bhealth: 'Beam power: punches through tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
 };
 const UPG_TIPS_KIND = { melee: UPG_TIPS_MELEE, rail: UPG_TIPS_RAIL };
 const upgList = $('upgList');
@@ -1112,7 +1112,13 @@ function updateHUD() {
   if (showCharge) {
     const cw = (p.charge * 100).toFixed(0) + '%';
     if (cache.get('chw') !== cw) { cache.set('chw', cw); $('chargeFill').style.width = cw; }
-    setClass('chargeWrap', 'full', p.charge >= .98);
+    setClass('chargeWrap', 'full', !!p.railReady);
+    const tk = p.railCost.toFixed(3);                                      // divider lines show how much one shot costs
+    if (cache.get('chc') !== tk) {
+      cache.set('chc', tk);
+      const pc = p.railCost * 100;
+      $('chargeTicks').style.backgroundImage = `repeating-linear-gradient(90deg, transparent 0, transparent calc(${pc}% - 2px), rgba(0,0,0,.65) calc(${pc}% - 2px), rgba(0,0,0,.65) ${pc}%)`;
+    }
   }
   if (adminOpen) refreshAdmin();
   setText('hpText', `${Math.max(0, Math.ceil(p.hp))} / ${Math.ceil(p.maxHp)}`);
