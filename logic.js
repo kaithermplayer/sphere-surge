@@ -1,0 +1,1048 @@
+// logic.js - the whole game simulation. No rendering in here, so it can be tested without a browser.
+// Coordinates: x/z is the ground plane, y is up. A tank "aim" angle `a` points along (sin a, cos a).
+
+export const CFG = {
+  ARENA: 500,          // half-size of the square map (map is 1000 x 1000)
+  CELL: 30,            // chunk-grid cell size
+  NUM_SHAPES: 2560,    // shapes scattered over the whole map
+  CENTER_SHAPES: 55,   // extra high-value shapes kept alive inside the middle courtyard
+  CENTER_HALF: 60,     // the courtyard's four L-shaped walls sit at (+-60, +-60)
+  NUM_BOTS: 14,
+  MAX_BOTS: 80,
+  MAX_BULLETS: 420,
+  MAX_LEVEL: 200,
+  POINT_LEVELS: 60,    // you earn an upgrade point on every level up to this level
+  SPIN_SPEED: 4.2,     // radians per second when Spin is on (clockwise)
+  COMBAT_TIME: 15,     // seconds after shooting / being hit by a tank before you can Reset
+  RENDER_DEFAULT: 120,
+  RENDER_MIN: 40,
+  RENDER_MAX: 400,
+};
+const { ARENA, CELL } = CFG;
+const MAX_SHAPE_R = 5.6;   // radius of the biggest shape (used for grid look-ups)
+
+export const UPGRADES = ['health', 'damage', 'bspeed', 'reload', 'move', 'bhealth'];
+export const UPGRADE_NAMES = ['Health', 'Damage', 'Bullet Speed', 'Reload', 'Move Speed', 'Bullet Health'];
+// Melee tanks (no barrels) use two of the stats differently, so those rows are renamed for them.
+// Railguns read Bullet Speed as beam range, Reload as charge speed and Bullet Health as beam power.
+export const UPGRADE_NAMES_KIND = {
+  gun: UPGRADE_NAMES,
+  melee: ['Health', 'Body Damage', 'Bullet Speed', 'Reload', 'Move Speed', 'Health Regen'],
+  rail: ['Health', 'Damage', 'Beam Range', 'Charge Speed', 'Move Speed', 'Beam Power'],
+};
+export const upgradeName = (i, kind) => (UPGRADE_NAMES_KIND[kind] || UPGRADE_NAMES)[i];
+export const MAX_UPG = 12;
+
+// XP needed to go from level L to L+1. The sum for levels 1..199 is about 3.5 million.
+export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
+
+// ---------------------------------------------------------------------------
+// Tank classes. `lvl` = the level you need to become this class.
+// barrels: [sideways offset, angle in degrees]. Multipliers apply on top of upgrades.
+// recoil is a push (units/second) per volley: tiny for most, huge for shotguns.
+// pen = starting bullet health multiplier (who wins when bullets clash). Inside a family, MORE BARRELS = MORE
+//       bullet health (octo beats penta). Shotguns have the highest of all. Damage does NOT depend on pen.
+// spread = random wobble for single-bullet guns; for pellet guns it is the half-angle of an even fan.
+// ---------------------------------------------------------------------------
+function mk(name, barrels, lvl, nxt, desc, o = {}) {
+  return Object.assign({
+    name, barrels, lvl, nxt, desc, admin: false,
+    bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
+    bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
+    rail: false, beamMult: 0, meleeResist: 1,     // rail = charge-and-fire beam tank; meleeResist = beam damage taken by melee tanks
+  }, o);
+}
+const fan = (n, total) => Array.from({ length: n }, (_, i) => [0, -total / 2 + i * total / (n - 1)]);
+const ring = (n) => Array.from({ length: n }, (_, i) => [0, i * 360 / n]);
+const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) * gap, 0]);
+
+export const CLASSES = {
+  basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer', 'RAILGUN', 'STORM'], '', { recoil: .5 }),
+  STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+  // Hold fire to charge (about 5 s), then a hitscan beam pierces EVERYTHING in a line. Beam range comes from Bullet Speed.
+  // Glass cannon: very low health, and its beam only does a third of the damage to melee tanks (the ones with Body Damage).
+  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'charge a piercing beam',
+    { bw: .55, bl: 2.7, rail: true, beamMult: 26, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
+  // ----- level 15
+  double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
+    { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
+  // ----- level 100
+  spammer: mk('Spammer', [[0, 0]], 15, ['streamer', 'shotgun'], 'rapid spray',
+    { bw: .95, bl: 1.3, spread: .07, reload: .3, dmg: .42, bspeed: 1.05, bsize: .7, pen: .5, recoil: .2 }),
+  rammer: mk('Rammer', [], 15, ['juggernaut', 'berserker'], 'spikes, no gun',
+    { hp: 1.4, speed: 1.2, body: 4.5, spikes: 8, recoil: 0 }),
+  // ----- level 30
+  triple: mk('Triple', fan(3, 44), 30, ['penta'], 'three-way shot',
+    { bw: .5, bl: 1.6, spread: .03, reload: .85, dmg: .65, bsize: .85, pen: .69, recoil: .4, life: 2.0 }),
+  flank: mk('Flank', [[0, 0], [0, 180]], 30, ['quad'], 'front + rear guns',
+    { bw: .6, bl: 1.6, reload: .8, dmg: .8, bsize: .9, pen: .66, recoil: .1 }),
+  streamer: mk('Streamer', [[0, 0]], 30, ['minigun'], 'very fast fire',
+    { bw: .8, bl: 1.7, spread: .06, reload: .18, dmg: .45, bspeed: 1.1, bsize: .7, pen: .5, recoil: .12, life: 1.8 }),
+  shotgun: mk('Shotgun', [[0, 0]], 30, ['blaster'], 'pellets + huge knockback',
+    { bw: 1.0, bl: 1.2, pellets: 5, spread: .26, reload: 2.4, dmg: .55, bspeed: 1.1, bsize: .8, pen: 2.0, recoil: 30, life: 1.0 }),
+  juggernaut: mk('Juggernaut', [], 30, ['titan'], 'huge and tough',
+    { hp: 2.2, speed: .9, body: 6, spikes: 10, size: 1.25, recoil: 0 }),
+  berserker: mk('Berserker', [], 30, ['reaper'], 'fast and deadly',
+    { hp: 1.5, speed: 1.7, body: 6, spikes: 8, recoil: 0 }),
+  // ----- level 45
+  penta: mk('Penta', fan(5, 100), 45, ['hexa'], 'five-way shot',
+    { bw: .45, bl: 1.5, spread: .03, reload: .9, dmg: .5, bsize: .8, pen: .75, recoil: .4, life: 1.8 }),
+  quad: mk('Quad', ring(4), 45, ['octo'], 'four directions',
+    { bw: .55, bl: 1.5, reload: .85, dmg: .7, bsize: .9, pen: .72, recoil: 0, life: 1.8 }),
+  minigun: mk('Minigun', row(3, .6), 45, ['gatling'], 'bullet hose',
+    { bw: .45, bl: 1.8, alt: true, spread: .06, reload: .16, dmg: .42, bspeed: 1.1, bsize: .65, pen: .55, recoil: .1, life: 1.8 }),
+  // ----- level 60
+  hexa: mk('Hexa', ring(6), 60, ['octo'], 'six directions',
+    { bw: .45, bl: 1.5, reload: .9, dmg: .5, bsize: .8, pen: .78, hp: 1.1, size: 1.05, recoil: 0, life: 1.8 }),
+  blaster: mk('Blaster', [[0, 0]], 60, ['devastator'], 'massive shotgun',
+    { bw: 1.2, bl: 1.3, pellets: 9, spread: .38, reload: 2.6, dmg: .5, bspeed: 1.15, bsize: .85, pen: 2.2, recoil: 48, life: 1.1, size: 1.1 }),
+  titan: mk('Titan', [], 60, ['doom'], 'unstoppable',
+    { hp: 3.2, speed: .95, body: 9, spikes: 12, size: 1.45, recoil: 0 }),
+  reaper: mk('Reaper', [], 60, ['doom'], 'blindingly fast',
+    { hp: 2.4, speed: 2.0, body: 9, spikes: 10, size: 1.15, recoil: 0 }),
+  // ----- level 75
+  octo: mk('Octo', ring(8), 75, ['deca'], 'eight directions',
+    { bw: .45, bl: 1.45, reload: .85, dmg: .5, bsize: .8, pen: .84, hp: 1.15, size: 1.08, recoil: 0, life: 1.7 }),
+  gatling: mk('Gatling', row(5, .4), 75, ['tempest'], 'relentless fire',
+    { bw: .36, bl: 1.85, alt: true, spread: .06, reload: .11, dmg: .42, bspeed: 1.15, bsize: .6, pen: .6, recoil: .1, life: 1.8 }),
+  // ----- level 90
+  deca: mk('Deca', ring(10), 90, ['ultra'], 'ten directions',
+    { bw: .42, bl: 1.4, reload: .85, dmg: .5, bsize: .78, pen: .9, hp: 1.25, size: 1.12, recoil: 0, life: 1.6 }),
+  devastator: mk('Devastator', [[0, 0]], 90, [], 'the ultimate shotgun',
+    { bw: 1.5, bl: 1.35, pellets: 4, spread: .03, reload: 8.0, dmg: .9, bspeed: 1.8, bsize: 3.0, pen: 2.4, recoil: 32, life: 1.0, size: 1.2, hp: .75 }),
+  // ----- level 100
+  tempest: mk('Tempest', row(7, .4), 100, [], 'a storm of bullets',
+    { bw: .32, bl: 2.0, alt: true, spread: .07, reload: .07, dmg: .4, bspeed: 1.2, bsize: .6, pen: .65, recoil: .1, life: 1.8, hp: 1.2, size: 1.1 }),
+  // ----- level 110
+  doom: mk('DOOM', [], 110, [], 'the end of everything',
+    { hp: 4.5, speed: 1.5, body: 14, spikes: 14, size: 1.7, recoil: 0 }),
+  // ----- level 130
+  ultra: mk('ULTRA', ring(16), 130, [], 'fires everywhere',
+    { bw: .4, bl: 1.3, spread: .02, reload: .9, dmg: .5, bsize: .72, pen: 1.08, hp: .9, size: 1.2, recoil: 0, life: 1.5 }),
+};
+
+export function hsv(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  return (Math.round((r + m) * 255) << 16) | (Math.round((g + m) * 255) << 8) | Math.round((b + m) * 255);
+}
+
+// The bigger shapes are rarer and pay out far more XP.
+export const SHAPE_SPECS = [
+  { kind: 'square',   sides: 4, hp: 22,   xp: 45,    hsv: [48, .75, .95],  r: 1.0,  touch: 4 },
+  { kind: 'triangle', sides: 3, hp: 48,   xp: 100,   hsv: [355, .65, .95], r: 1.15, touch: 10 },
+  { kind: 'pentagon', sides: 5, hp: 170,  xp: 300,   hsv: [225, .60, .95], r: 1.9,  touch: 18 },
+  { kind: 'hexagon',  sides: 6, hp: 800,  xp: 1400,  hsv: [150, .55, .90], r: 2.7,  touch: 30 },
+  { kind: 'alpha',    sides: 7, hp: 4000, xp: 10000, hsv: [275, .50, .95], r: 4.2,  touch: 60 },
+  // the jackpot: only spawns in the middle courtyard, glows yellow, and pays more XP than anything else
+  { kind: 'omega',    sides: 8, hp: 15000, xp: 50000, hsv: [52, .92, 1],     r: 5.4,  touch: 100, glow: true },
+];
+export const BOT_NAMES = ['Axiom', 'Blitz', 'Cobalt', 'Dune', 'Echo', 'Flux', 'Gizmo', 'Havoc',
+  'Ion', 'Jinx', 'Kilo', 'Lumen', 'Moxie', 'Nova', 'Orbit', 'Pixel'];
+// { body, cap } - coloured body with a contrasting centre cap, like Roblox Tank Game
+export const PLAYER_STYLE = { body: [200, .50, .95], cap: [0, .80, .90] };
+export const BOT_STYLES = [
+  { body: [20, .55, .95], cap: [210, .80, .85] }, { body: [120, .50, .85], cap: [300, .60, .80] },
+  { body: [280, .45, .95], cap: [50, .85, .95] }, { body: [350, .50, .95], cap: [180, .70, .80] },
+  { body: [50, .60, .95], cap: [250, .70, .80] }, { body: [170, .50, .90], cap: [10, .80, .90] },
+];
+
+// ---------------------------------------------------------------------------
+// Global state
+// ---------------------------------------------------------------------------
+export const G = {
+  t: 0, auto: false, render: CFG.RENDER_DEFAULT,
+  popups: [],            // { msg, expires }
+  respawns: [],          // { when, kind: 'bot' | 'shape' | 'center' }
+  slow: 99,
+  god: false,            // admin: take no damage
+  bypass: false,         // admin: ignore the per-stat upgrade cap
+  bypassCap: 100,        // ...up to this many points per stat (main.js raises it for the owner)
+  staff: false,          // signed-in admin/tester: may pick admin-only tanks (STORM). Set from main.js
+};
+export const tanks = [];
+export const bullets = [];
+export const loaded = new Set();   // shapes close enough to the player to be drawn
+export const events = [];          // things that happened this frame (pops, shots, hits...). The renderer drains it.
+export const walls = [];           // oriented rectangles { x, z, hw, hd, rot, c, s }
+const grid = new Map();            // cell key -> ShapeData[]
+const wallCells = new Map();       // cell key -> walls touching that cell
+const deadShapes = [];
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const cellKey = (i, j) => i * 1024 + j;
+
+function emit(e) { if (events.length < 400) events.push(e); }
+function nearPlayer(x, z, extra = 4) {
+  const dx = x - player.px, dz = z - player.pz, r = G.render + extra;
+  return dx * dx + dz * dz < r * r;
+}
+
+export function addPopup(msg) {
+  G.popups.unshift({ msg, expires: G.t + 3 });
+  G.popups.length = Math.min(G.popups.length, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Walls: oriented rectangles (so L, > and U shapes are just several of them).
+// Tanks and shapes slide along them; bullets pop on them.
+// ---------------------------------------------------------------------------
+function addWallRect(x, z, hw, hd, rot) {
+  const w = { x, z, hw, hd, rot, c: Math.cos(rot), s: Math.sin(rot) };
+  walls.push(w);
+  const ex = Math.abs(w.c) * hw + Math.abs(w.s) * hd + 7, ez = Math.abs(w.s) * hw + Math.abs(w.c) * hd + 7;
+  const i0 = Math.floor((x - ex + ARENA) / CELL), i1 = Math.floor((x + ex + ARENA) / CELL);
+  const j0 = Math.floor((z - ez + ARENA) / CELL), j1 = Math.floor((z + ez + ARENA) / CELL);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    const k = cellKey(i, j);
+    let l = wallCells.get(k);
+    if (!l) { l = []; wallCells.set(k, l); }
+    l.push(w);
+  }
+}
+// a wall along the segment (x1,z1)->(x2,z2); extA / extB lengthen the ends so corners join cleanly
+function addSeg(x1, z1, x2, z2, thick, extA = 0, extB = 0) {
+  let dx = x2 - x1, dz = z2 - z1;
+  const len = Math.hypot(dx, dz);
+  if (len < 1) return;
+  dx /= len; dz /= len;
+  const a = -extA, b = len + extB, mid = (a + b) / 2;
+  addWallRect(x1 + dx * mid, z1 + dz * mid, (b - a) / 2, thick / 2, Math.atan2(dz, dx));
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function genWalls() {
+  const C = CFG.CENTER_HALF, T = 8, arm = 44;
+  // four big L-shaped walls around the middle courtyard, leaving a gap in the middle of each side
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    addSeg(sx * C, sz * C, sx * (C - arm), sz * C, T, T / 2, 0);
+    addSeg(sx * C, sz * C, sx * C, sz * (C - arm), T, T / 2, 0);
+  }
+  // scattered rectangles, L shapes, > shapes and U shapes (same layout every time)
+  const rnd = mulberry32(20240607);
+  const placed = [{ x: 0, z: 0, r: C + 100 }];
+  const lim = ARENA - 25;
+  let made = 0;
+  for (let tries = 0; tries < 1200 && made < 32; tries++) {
+    const x = (rnd() * 2 - 1) * lim, z = (rnd() * 2 - 1) * lim, ph = rnd() * Math.PI * 2;
+    if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r)) continue;
+    const kind = ['rect', 'L', 'chevron', 'U', 'rect', 'L', 'chevron'][Math.floor(rnd() * 7)];
+    const T2 = 7 + rnd() * 2, segs = [];
+    const dir = (a) => [Math.cos(a), Math.sin(a)];
+    if (kind === 'rect') {
+      const len = 40 + rnd() * 50, [dx, dz] = dir(ph);
+      segs.push([x - dx * len / 2, z - dz * len / 2, x + dx * len / 2, z + dz * len / 2, 0, 0]);
+    } else if (kind === 'L') {
+      const a = 35 + rnd() * 35, b = 35 + rnd() * 35, [ax, az] = dir(ph), [bx, bz] = dir(ph + Math.PI / 2);
+      segs.push([x, z, x + ax * a, z + az * a, T2 / 2, 0], [x, z, x + bx * b, z + bz * b, T2 / 2, 0]);
+    } else if (kind === 'chevron') {            // a ">" : two arms meeting at a point
+      const len = 30 + rnd() * 25, ang = .6 + rnd() * .35;
+      for (const sg of [-1, 1]) { const [dx, dz] = dir(ph + Math.PI + sg * ang); segs.push([x, z, x + dx * len, z + dz * len, T2 / 2, 0]); }
+    } else {                                    // a "U"
+      const w = 36 + rnd() * 20, d = 24 + rnd() * 18, [ux, uz] = dir(ph), [vx, vz] = dir(ph + Math.PI / 2);
+      const x1 = x - ux * w / 2, z1 = z - uz * w / 2, x2 = x + ux * w / 2, z2 = z + uz * w / 2;
+      segs.push([x1, z1, x2, z2, T2 / 2, T2 / 2], [x1, z1, x1 + vx * d, z1 + vz * d, 0, 0], [x2, z2, x2 + vx * d, z2 + vz * d, 0, 0]);
+    }
+    if (segs.some((s) => Math.abs(s[0]) > lim || Math.abs(s[1]) > lim || Math.abs(s[2]) > lim || Math.abs(s[3]) > lim)) continue;
+    for (const s of segs) addSeg(s[0], s[1], s[2], s[3], T2, s[4], s[5]);
+    placed.push({ x, z, r: 80 });
+    made++;
+  }
+}
+
+function touchesWall(x, z, r) {
+  const l = wallCells.get(cellKey(Math.floor((x + ARENA) / CELL), Math.floor((z + ARENA) / CELL)));
+  if (!l) return false;
+  for (const w of l) {
+    const dx = x - w.x, dz = z - w.z;
+    const lu = dx * w.c + dz * w.s, lv = -dx * w.s + dz * w.c;
+    const ex = lu - clamp(lu, -w.hw, w.hw), ev = lv - clamp(lv, -w.hd, w.hd);
+    if (ex * ex + ev * ev < r * r) return true;
+  }
+  return false;
+}
+// Push a circle out of any walls it overlaps. Result goes in `wres` (position + the last contact normal).
+const wres = { x: 0, z: 0, nx: 0, nz: 0, hit: false };
+function resolveCircle(x, z, r) {
+  wres.x = x; wres.z = z; wres.hit = false; wres.nx = 0; wres.nz = 0;
+  const l = wallCells.get(cellKey(Math.floor((x + ARENA) / CELL), Math.floor((z + ARENA) / CELL)));
+  if (!l) return wres;
+  for (let pass = 0; pass < 2; pass++) {
+    let any = false;
+    for (const w of l) {
+      const dx = wres.x - w.x, dz = wres.z - w.z;
+      const lu = dx * w.c + dz * w.s, lv = -dx * w.s + dz * w.c;
+      const ex = lu - clamp(lu, -w.hw, w.hw), ev = lv - clamp(lv, -w.hd, w.hd);
+      const d2 = ex * ex + ev * ev;
+      if (d2 >= r * r) continue;
+      let nu, nv, pen;
+      if (d2 > 1e-9) { const d = Math.sqrt(d2); nu = ex / d; nv = ev / d; pen = r - d; }
+      else {                                       // centre is inside the wall: leave through the nearest face
+        const pu = w.hw - Math.abs(lu), pv = w.hd - Math.abs(lv);
+        if (pu < pv) { nu = lu < 0 ? -1 : 1; nv = 0; pen = pu + r; } else { nu = 0; nv = lv < 0 ? -1 : 1; pen = pv + r; }
+      }
+      const nx = nu * w.c - nv * w.s, nz = nu * w.s + nv * w.c;
+      wres.x += nx * pen; wres.z += nz * pen; wres.nx = nx; wres.nz = nz;
+      wres.hit = true; any = true;
+    }
+    if (!any) break;
+  }
+  return wres;
+}
+// a random spot (inside the given box) that is not inside a wall
+function freePos(cx, cz, rx, rz, pad) {
+  for (let i = 0; i < 60; i++) {
+    const x = cx + rand(-rx, rx), z = cz + rand(-rz, rz);
+    if (Math.abs(x) < ARENA - 8 && Math.abs(z) < ARENA - 8 && !touchesWall(x, z, pad)) return { x, z };
+  }
+  return { x: clamp(cx, -ARENA + 10, ARENA - 10), z: clamp(cz, -ARENA + 10, ARENA - 10) };
+}
+
+// ---------------------------------------------------------------------------
+// Shapes: plain data in a chunk grid. The renderer only draws the `loaded` ones.
+// ---------------------------------------------------------------------------
+function gridAdd(s) {
+  s.ci = Math.floor((s.x + ARENA) / CELL);
+  s.cj = Math.floor((s.z + ARENA) / CELL);
+  const k = cellKey(s.ci, s.cj);
+  let l = grid.get(k);
+  if (!l) { l = []; grid.set(k, l); }
+  l.push(s);
+}
+function gridRemove(s) {
+  const l = grid.get(cellKey(s.ci, s.cj));
+  if (l) { const i = l.indexOf(s); if (i >= 0) l.splice(i, 1); }
+}
+function gridMoveIfNeeded(s) {
+  const ci = Math.floor((s.x + ARENA) / CELL), cj = Math.floor((s.z + ARENA) / CELL);
+  if (ci !== s.ci || cj !== s.cj) { gridRemove(s); gridAdd(s); }
+}
+// All shapes whose cell touches the square of half-size m around (x, z). Fills and returns `out`.
+function shapesNear(x, z, m, out) {
+  out.length = 0;
+  const i0 = Math.floor((x - m + ARENA) / CELL), i1 = Math.floor((x + m + ARENA) / CELL);
+  const j0 = Math.floor((z - m + ARENA) / CELL), j1 = Math.floor((z + m + ARENA) / CELL);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    const l = grid.get(cellKey(i, j));
+    if (l) for (let n = 0; n < l.length; n++) out.push(l[n]);
+  }
+  return out;
+}
+const nearBot = [], nearTank = [], nearBullet = [], nearSpawn = [];
+
+function pickWeighted(w) {
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < w.length; i++) { if ((r -= w[i]) <= 0) return i; }
+  return 0;
+}
+function chooseSpec(x, z) {
+  const d = Math.hypot(x, z);
+  // weights: square, triangle, pentagon, hexagon, alpha
+  return pickWeighted(d < ARENA * .3 ? [40, 28, 22, 9, 1] : d < ARENA * .6 ? [60, 28, 9, 3, 0] : [68, 26, 6, 0, 0]);
+}
+const CENTER_WEIGHTS = [8, 12, 34, 26, 8, 12];       // the courtyard is full of the good stuff (the last one is the yellow omega)
+
+// center = true: a high-value shape inside the middle courtyard
+function newShape(center = false) {
+  const C = CFG.CENTER_HALF - 10;
+  let x = 0, z = 0, k = 0, sp = SHAPE_SPECS[0];
+  for (let tries = 0; tries < 40; tries++) {
+    if (center) { x = rand(-C, C); z = rand(-C, C); k = pickWeighted(CENTER_WEIGHTS); }
+    else { x = rand(-ARENA + 6, ARENA - 6); z = rand(-ARENA + 6, ARENA - 6); k = chooseSpec(x, z); }
+    sp = SHAPE_SPECS[k];
+    if (touchesWall(x, z, sp.r + 1.5)) continue;
+    if (center) {                                      // don't stack the big ones on top of each other
+      let clear = true;
+      for (const o of shapesNear(x, z, sp.r + MAX_SHAPE_R + 2, nearSpawn)) {
+        if (!o.dead && Math.hypot(o.x - x, o.z - z) < sp.r + o.radius + 1.5) { clear = false; break; }
+      }
+      if (!clear) continue;
+    }
+    break;
+  }
+  const a = rand(0, Math.PI * 2), v = rand(.3, 1.2);
+  const s = {
+    k, kind: sp.kind, hp: sp.hp, maxHp: sp.hp, xpVal: sp.xp, touch: sp.touch, radius: sp.r * .95,
+    x, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, spin: rand(-.7, .7), rot: rand(0, 6.28),
+    dead: false, loaded: false, center, ci: 0, cj: 0,
+  };
+  gridAdd(s);
+  return s;
+}
+
+function hurtShape(s, amt, attacker) {
+  if (s.dead) return;
+  s.hp -= amt;
+  if (s.hp <= 0) {
+    s.dead = true;
+    deadShapes.push(s);
+    if (nearPlayer(s.x, s.z)) emit({ t: 'shapePop', k: s.k, x: s.x, z: s.z, rot: s.rot });
+    if (attacker && !attacker.dead) attacker.gainXp(s.xpVal, s.kind[0].toUpperCase() + s.kind.slice(1));
+  }
+}
+function fixShapeAgainstWalls(s) {
+  const wr = resolveCircle(s.x, s.z, s.radius);
+  if (!wr.hit) return;
+  s.x = wr.x; s.z = wr.z;
+  const vn = s.vx * wr.nx + s.vz * wr.nz;
+  if (vn < 0) { s.vx -= 1.8 * vn * wr.nx; s.vz -= 1.8 * vn * wr.nz; }
+  gridMoveIfNeeded(s);
+}
+
+// ---------------------------------------------------------------------------
+// Tanks
+// ---------------------------------------------------------------------------
+let tankSeq = 0;
+export class Tank {
+  constructor(x, z, style, label, isPlayer = false) {
+    this.id = ++tankSeq;                  // unique, so the admin panel can pick a specific tank
+    this.charge = 0; this.railHold = false; this.beamLen = 0;     // railgun state (charge is 0..1)
+    this.px = x; this.pz = z;
+    this.style = style; this.label = label; this.isPlayer = isPlayer;
+    this.shown = true;
+    this.bulletHex = hsv(style.body[0], Math.min(1, style.body[1] + .25), style.body[2] * .95);
+    this.bodyHex = hsv(style.body[0], style.body[1], style.body[2]);
+    this.target = null; this.wander = null; this.think = 0;
+    this.strafe = Math.random() < .5 ? -1 : 1;
+    this.lx = x; this.lz = z; this.stuckT = .7; this.stuck = 0;       // bots use these to get unstuck from walls
+    this.fixedClass = false; this.admin = false;                       // admin-spawned bots keep the class they were given
+    this.combatUntil = -1;
+    this.initStats();
+  }
+  initStats() {
+    this.cls = 'basic'; this.clsVer = 0; this.bi = 0;
+    this.level = 1; this.xp = 0; this.totalXp = 0; this.points = 0; this.pointsTotal = 0; this.kills = 0;
+    this.upg = { health: 0, damage: 0, bspeed: 0, reload: 0, move: 0, bhealth: 0 };
+    this.vx = 0; this.vz = 0; this.aim = 0; this.cool = 0; this.lastHit = -99; this.combatUntil = -1;
+    this.dead = false; this.killedBy = '';
+    this.recalc();
+    this.hp = this.maxHp;
+  }
+  recalc() {
+    const u = this.upg, c = CLASSES[this.cls], lv = this.level;
+    this.sizeF = (1 + 1.2 * (1 - Math.exp(-(lv - 1) / 70))) * c.size;      // grows, then levels off
+    this.radius = 1.15 * this.sizeF;
+    this.maxHp = (60 + 18 * u.health + 6 * (lv - 1)) * c.hp;
+    // Bullet health drives BOTH clashes and damage: a bullet deals (its current health) x dmgPerBh.
+    // Upgrading Bullet Health therefore multiplies damage; the Damage stat and levels only scale it gently.
+    const bhFactor = (6 + 3 * u.bhealth + .05 * (lv - 1)) / 6;
+    this.bh = 6 * c.pen * bhFactor;
+    this.dmgPerBh = (5 + .8 * u.damage) * (1 + .002 * (lv - 1)) * c.dmg / (6 * c.pen);
+    this.bspeed = (24 + 3 * u.bspeed) * c.bspeed;
+    this.reload = Math.max(.045, .55 * Math.pow(.88, u.reload) * c.reload);
+    this.speed = Math.max(7, 12 + .8 * u.move - .03 * lv) * c.speed;
+    // Melee tanks (no barrels): the Damage stat becomes Body Damage and the Bullet Health stat becomes Health Regen.
+    this.melee = c.barrels.length === 0;
+    this.bodyDmg = 10 * c.body * (this.melee ? (1 + .16 * u.damage) * (1 + .002 * (lv - 1)) : 1);
+    const rg = this.melee ? u.bhealth : 0;                         // regen points (only melee tanks can spend them)
+    this.regen = Math.min(.4, .01 + .008 * rg);                    // share of max health healed per second (was a flat 3%)
+    this.regenDelay = Math.max(1.5, 6 - .25 * rg);                 // seconds without damage before healing starts (was 5)
+    this.rail = !!c.rail;
+    this.kind = this.melee ? 'melee' : this.rail ? 'rail' : 'gun';  // decides how the upgrade rows are named
+    this.chargeTime = Math.max(1.8, 5 * Math.pow(.9, u.reload));   // seconds to fully charge the beam
+    this.beamRange = Math.min(900, this.bspeed * 3);               // bullet speed = beam range
+    if (!this.rail) { this.charge = 0; this.railHold = false; this.beamLen = 0; }
+    this.barrels = c.barrels;
+    this.muzzleLen = .35 + c.bl;
+  }
+  need() { return xpNeed(this.level); }
+  // every evolution this tank can see (admin-only tanks like STORM are hidden unless G.staff allows them)
+  evolveChoices() {
+    return CLASSES[this.cls].nxt.filter((n) => !CLASSES[n].admin || (this.isPlayer && G.staff));
+  }
+  evolveOptions() {
+    return this.evolveChoices().filter((n) => CLASSES[n].lvl <= this.level);
+  }
+  canEvolve() { return this.evolveOptions().length > 0; }
+  nextEvolveLevel() {
+    const l = this.evolveChoices().map((n) => CLASSES[n].lvl);
+    return l.length ? Math.min(...l) : null;
+  }
+  evolve(cls) {
+    const ratio = this.hp / this.maxHp;
+    this.cls = cls; this.clsVer++;
+    this.recalc();
+    this.hp = Math.max(this.hp, this.maxHp * Math.max(ratio, .6));
+    if (this.isPlayer) { emit({ t: 'evolve' }); }
+  }
+  combatLeft() { return Math.max(0, this.combatUntil - G.t); }
+  canReset() { return !this.dead && this.combatLeft() <= 0; }
+  // Reset: keep your level, get ALL upgrade points back unspent, and go back to the basic tank.
+  resetBuild() {
+    if (!this.canReset()) return false;
+    this.cls = 'basic'; this.clsVer++; this.bi = 0;
+    this.upg = { health: 0, damage: 0, bspeed: 0, reload: 0, move: 0, bhealth: 0 };
+    this.points = this.pointsTotal;
+    this.recalc();
+    this.hp = Math.min(this.maxHp, Math.max(this.hp, this.maxHp * .6));
+    if (this.isPlayer) { emit({ t: 'reset' }); }
+    return true;
+  }
+  gainXp(amt, reason = '') {
+    this.xp += amt; this.totalXp += amt;
+    while (this.level < CFG.MAX_LEVEL && this.xp >= this.need()) {
+      this.xp -= this.need(); this.level++;
+      if (this.level <= CFG.POINT_LEVELS) { this.points++; this.pointsTotal++; }
+      this.recalc();
+      this.hp = Math.min(this.maxHp, this.hp + this.maxHp * .25);
+      if (this.isPlayer) { addPopup(`LEVEL UP!  Level ${this.level}`); emit({ t: 'levelUp' }); }
+      else {
+        while (this.points > 0) {
+          const open = UPGRADES.filter((k) => this.upg[k] < MAX_UPG);
+          if (!open.length) { this.points = 0; break; }
+          this.upgrade(pick(open));
+        }
+      }
+    }
+    if (!this.isPlayer && !this.fixedClass) while (this.canEvolve()) this.evolve(pick(this.evolveOptions()));
+  }
+  upgrade(key) {
+    const cap = this.isPlayer && G.bypass ? G.bypassCap : MAX_UPG;       // admin can lift the cap
+    if (this.points > 0 && this.upg[key] < cap) {
+      this.upg[key]++; this.points--;
+      this.recalc();
+      if (key === 'health') this.hp += 18;
+      return true;
+    }
+    return false;
+  }
+  shoot() {
+    if (CLASSES[this.cls].rail) { if (!this.dead && this.cool <= 0) this.railHold = true; return; }   // railgun: holding fire charges (railTick)
+    if (this.cool > 0 || this.dead || !this.barrels.length) return;
+    const c = CLASSES[this.cls];
+    this.cool = this.reload;
+    let fired = this.barrels;
+    if (c.alt) { fired = [this.barrels[this.bi % this.barrels.length]]; this.bi++; }
+    const sf = this.sizeF, size = (.55 * sf + .25) * c.bsize, len = this.muzzleLen * sf;
+    const recoil = c.recoil * (this.isPlayer ? 1 : .35);
+    for (const [off, ang] of fired) {
+      const base = this.aim + ang * Math.PI / 180;
+      const sb = Math.sin(base), cb = Math.cos(base);
+      const mx = this.px + sb * len + cb * off * sf, mz = this.pz + cb * len - sb * off * sf;
+      for (let n = 0; n < c.pellets; n++) {
+        if (bullets.length >= CFG.MAX_BULLETS) break;
+        let a, sp = this.bspeed;
+        if (c.pellets > 1) {                       // shotgun: an even fan centred on the barrel, only a hair of jitter
+          a = base + (n / (c.pellets - 1) * 2 - 1) * c.spread + rand(-.015, .015);
+          sp *= rand(.95, 1.05);
+        } else a = base + rand(-c.spread, c.spread);
+        bullets.push({
+          owner: this, x: mx, y: .6 * sf, z: mz, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
+          bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
+          // Gamma grows the hit radius over time. It changes area only, never bullet damage.
+          gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 39 : size / 2,
+          gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
+          gammaStartR: size / 2, gammaElapsed: 0,
+          gammaDuration: c.gamma > 0 ? Math.max(0, (54 - size / 2) / Math.max(c.gamma * 6 / c.bspeed, .0001)) : 0,
+          dead: false, hex: this.bulletHex, i: 0,
+        });
+      }
+      this.vx -= sb * recoil; this.vz -= cb * recoil;
+    }
+    if (this.isPlayer || nearPlayer(this.px, this.pz)) {
+      emit({ t: 'shot', x: this.px, z: this.pz, mine: this.isPlayer, heavy: c.pellets > 1, rapid: this.reload < .14 });
+    }
+  }
+}
+
+function hurtTank(t, amt, attacker) {
+  if (t.dead) return;
+  // fighting another tank starts the player's reset cooldown (hitting a tank, or being hit by one)
+  if (attacker && attacker !== t && (t.isPlayer || attacker.isPlayer)) player.combatUntil = G.t + CFG.COMBAT_TIME;
+  if (t.isPlayer && G.god) return;
+  t.hp -= amt; t.lastHit = G.t;
+  if (t.hp <= 0) killTank(t, attacker);
+}
+
+export function killTank(t, killer) {
+  if (t.dead) return;
+  t.dead = true;
+  t.killedBy = killer ? killer.label : 'a shape';
+  if (t.isPlayer || nearPlayer(t.px, t.pz)) emit({ t: 'tankPop', x: t.px, z: t.pz, r: t.radius, hex: t.bodyHex, mine: t.isPlayer });
+  if (killer && !killer.dead) {
+    killer.gainXp(25 + t.totalXp * .5);
+    killer.kills++;
+    if (killer.isPlayer) addPopup(`KILL! ${t.label}`);
+  }
+  const i = tanks.indexOf(t);
+  if (i >= 0) tanks.splice(i, 1);
+  if (!t.isPlayer && !t.admin) G.respawns.push({ when: G.t + 5, kind: 'bot' });
+}
+
+function spawnBot(x, z) {
+  if (x === undefined) { const p = freePos(0, 0, ARENA - 6, ARENA - 6, 6); x = p.x; z = p.z; }
+  const b = new Tank(x, z, pick(BOT_STYLES), pick(BOT_NAMES));
+  const r = Math.random();                                  // most bots are low level, a few are veterans
+  b.gainXp(r < .6 ? rand(0, 1500) : r < .9 ? rand(1500, 20000) : rand(20000, 150000));
+  tanks.push(b);
+  return b;
+}
+
+export const player = new Tank(0, 0, PLAYER_STYLE, 'You', true);
+player.dead = true;               // alive only after the player presses Play
+
+export function spawnPlayer(name) {
+  player.initStats();
+  if (name) player.label = name;
+  const p = freePos(0, 0, 150, 150, 6);
+  player.px = p.x; player.pz = p.z;
+  player.shown = true;
+  if (!tanks.includes(player)) tanks.push(player);
+  G.slow = 99;
+}
+
+export function initWorld() {
+  genWalls();
+  for (let i = 0; i < CFG.NUM_BOTS; i++) {
+    if (i < 3) { const a = rand(0, 6.28), d = rand(50, 90), p = freePos(Math.cos(a) * d, Math.sin(a) * d, 6, 6, 6); spawnBot(p.x, p.z); }
+    else spawnBot();
+  }
+  for (let i = 0; i < CFG.NUM_SHAPES; i++) newShape(false);
+  for (let i = 0; i < CFG.CENTER_SHAPES; i++) newShape(true);
+}
+
+export function setRender(n) {
+  G.render = clamp(Math.round(n) || CFG.RENDER_DEFAULT, CFG.RENDER_MIN, CFG.RENDER_MAX);
+  G.slow = 99;
+}
+
+// ---------------------------------------------------------------------------
+// Admin tools (open to everyone for now - add an account check here later)
+// ---------------------------------------------------------------------------
+// Who an admin action applies to: 'self', 'bots' (every non-player tank) or a tank id. Today the other tanks are bots;
+// when multiplayer exists, other players' tanks will simply show up here too.
+function adminResolve(target) {
+  if (target === 'bots') return tanks.filter((t) => !t.isPlayer && !t.dead);
+  if (!target || target === 'self') return player.dead ? [] : [player];
+  const t = tanks.find((x) => String(x.id) === String(target) && !x.dead);
+  return t ? [t] : [];
+}
+export function adminTargets() {
+  return tanks.filter((t) => !t.isPlayer && !t.dead).map((t) => ({ id: t.id, label: t.label, level: t.level, cls: t.cls }));
+}
+export function adminInfo(target) {
+  const list = adminResolve(target);
+  if (!list.length) return target === 'self' || !target ? 'You are not alive.' : 'Not found (it may have died).';
+  if (target === 'bots') return `${list.length} bot${list.length === 1 ? '' : 's'}`;
+  return `Lv ${list[0].level} · ${CLASSES[list[0].cls].name}`;
+}
+export function adminGiveXp(n, target = 'self') {
+  n = Number(n);
+  if (!(n > 0)) return false;
+  const list = adminResolve(target);
+  for (const t of list) t.gainXp(Math.min(n, 1e10), 'Admin');
+  return list.length > 0;
+}
+// raise the target(s) by n levels (stops at the max level). Bots spend their points and evolve on their own.
+export function adminGiveLevels(n, target = 'self') {
+  n = Math.min(1000, Math.floor(Number(n)));
+  if (!(n > 0)) return false;
+  let changed = 0;
+  for (const t of adminResolve(target)) {
+    let need = -t.xp;
+    for (let k = 0; k < n && t.level + k < CFG.MAX_LEVEL; k++) need += xpNeed(t.level + k);
+    if (need > 0) { t.gainXp(need, 'Admin'); changed++; }
+  }
+  return changed > 0;
+}
+export function adminGivePoints(n) {
+  n = Math.floor(Number(n));
+  if (!(n > 0) || player.dead) return false;
+  player.points += Math.min(n, 100000); player.pointsTotal += Math.min(n, 100000);
+  return true;
+}
+// spawn `count` bots near the player with `xp` XP; cls = a class key, or 'random' for normal bot behaviour
+export function adminSpawnBots(count, xp, cls) {
+  count = clamp(Math.floor(Number(count)) || 1, 1, 30);
+  xp = clamp(Number(xp) || 0, 0, 1e10);
+  let made = 0;
+  for (let i = 0; i < count && tanks.length < CFG.MAX_BOTS; i++) {
+    const a = rand(0, Math.PI * 2), d = rand(35, 80);
+    const p = freePos(player.px + Math.cos(a) * d, player.pz + Math.sin(a) * d, 8, 8, 6);
+    const b = new Tank(p.x, p.z, pick(BOT_STYLES), pick(BOT_NAMES));
+    b.admin = true;                                         // admin bots don't respawn when killed
+    if (cls && cls !== 'random' && CLASSES[cls]) b.fixedClass = true;
+    b.gainXp(xp);
+    if (b.fixedClass) { b.cls = cls; b.clsVer++; b.recalc(); b.hp = b.maxHp; }
+    tanks.push(b);
+    made++;
+  }
+  return made;
+}
+export function adminClearBots() {
+  let n = 0;
+  for (const t of tanks.slice()) if (t.admin) { t.dead = true; tanks.splice(tanks.indexOf(t), 1); n++; }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// Bot AI
+// ---------------------------------------------------------------------------
+// is the straight line between two points free of walls? (bots use this so they don't shoot through walls)
+function lineClear(x1, z1, x2, z2) {
+  const dx = x2 - x1, dz = z2 - z1, n = Math.ceil(Math.hypot(dx, dz) / 3);
+  for (let i = 1; i < n; i++) if (touchesWall(x1 + dx * i / n, z1 + dz * i / n, .6)) return false;
+  return true;
+}
+const cand = [];
+function botThink(b, dt, out) {
+  b.think -= dt;
+  if (b.think <= 0) {
+    b.think = rand(.4, 1.0);
+    cand.length = 0;
+    for (const o of tanks) {
+      if (o === b) continue;
+      const d = Math.hypot(o.px - b.px, o.pz - b.pz) * .75;       // slightly prefer fights
+      if (d < 40) cand.push({ o, d });
+    }
+    for (const s of shapesNear(b.px, b.pz, 40, nearBot)) {
+      if (s.dead) continue;
+      const d = Math.hypot(s.x - b.px, s.z - b.pz) - s.radius * .5;
+      if (d < 40) cand.push({ o: s, d });
+    }
+    cand.sort((p, q) => p.d - q.d);
+    b.target = null;
+    for (let i = 0; i < cand.length && i < 6; i++) {               // nearest target with a clear line of sight
+      const o = cand[i].o, ox = o instanceof Tank ? o.px : o.x, oz = o instanceof Tank ? o.pz : o.z;
+      if (lineClear(b.px, b.pz, ox, oz)) { b.target = o; break; }
+    }
+    if (Math.random() < .3) b.strafe *= -1;
+    if (!b.target && (Math.random() < .5 || !b.wander)) {
+      const lim = ARENA - 10;
+      b.wander = { x: clamp(b.px + rand(-150, 150), -lim, lim), z: clamp(b.pz + rand(-150, 150), -lim, lim) };
+    }
+  }
+  out.x = 0; out.z = 0;
+  const tg = b.target;
+  if (tg && !tg.dead) {
+    const tx = tg instanceof Tank ? tg.px : tg.x, tz = tg instanceof Tank ? tg.pz : tg.z;
+    const dx = tx - b.px, dz = tz - b.pz, d = Math.hypot(dx, dz) || .001;
+    b.aim = Math.atan2(dx, dz) + Math.sin(G.t * 3 + b.level) * .05;
+    if (!b.barrels.length) { out.x = dx / d; out.z = dz / d; }      // rammers just charge
+    else {
+      const far = b.rail ? 38 : 14, near = b.rail ? 24 : 7;          // railgun bots like some distance
+      if (d > far) { out.x = dx / d; out.z = dz / d; }
+      else if (d < near) { out.x = -dx / d; out.z = -dz / d; }
+      else { out.x = (dz / d) * b.strafe; out.z = (-dx / d) * b.strafe; }
+      if (d < (b.rail ? 60 : 30)) b.shoot();
+    }
+  } else if (b.wander) {
+    const dx = b.wander.x - b.px, dz = b.wander.z - b.pz, d = Math.hypot(dx, dz);
+    if (d > 2) { out.x = dx / d; out.z = dz / d; }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chunk loading: decide which shapes / tanks are close enough to be drawn
+// ---------------------------------------------------------------------------
+function refreshLoaded() {
+  const px = player.px, pz = player.pz, R = G.render, r2 = R * R, u2 = (R + 12) * (R + 12);
+  for (const s of loaded) {
+    const dx = s.x - px, dz = s.z - pz;
+    if (dx * dx + dz * dz > u2) { loaded.delete(s); s.loaded = false; }
+  }
+  const i0 = Math.floor((px - R + ARENA) / CELL), i1 = Math.floor((px + R + ARENA) / CELL);
+  const j0 = Math.floor((pz - R + ARENA) / CELL), j1 = Math.floor((pz + R + ARENA) / CELL);
+  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+    const l = grid.get(cellKey(i, j));
+    if (!l) continue;
+    for (const s of l) {
+      if (s.loaded || s.dead) continue;
+      const dx = s.x - px, dz = s.z - pz;
+      if (dx * dx + dz * dz < r2) { loaded.add(s); s.loaded = true; }
+    }
+  }
+  for (const t of tanks) {
+    if (t === player) continue;
+    const dx = t.px - px, dz = t.pz - pz;
+    t.shown = dx * dx + dz * dz < u2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bullet clashes: bullets from different tanks collide instead of passing through each other.
+// Each bullet loses health equal to the other bullet's health, so the one with more bullet health
+// survives (with what is left) and the other pops. Equal health = both pop. A weakened bullet also hits softer.
+// ---------------------------------------------------------------------------
+const BCELL = 8;
+function clashBullets(dt) {
+  if (bullets.length < 2) return;
+  const cells = new Map();
+  for (let n = 0; n < bullets.length; n++) {
+    const b = bullets[n];
+    b.i = n;
+    if (b.dead) continue;
+    const k = Math.floor(b.x / BCELL) * 8192 + Math.floor(b.z / BCELL);
+    const l = cells.get(k);
+    if (l) l.push(b); else cells.set(k, [b]);
+  }
+  for (const b of bullets) {
+    if (b.dead) continue;
+    const ci = Math.floor(b.x / BCELL), cj = Math.floor(b.z / BCELL);
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
+      const l = cells.get(i * 8192 + j);
+      if (!l) continue;
+      for (const o of l) {
+        if (o.i <= b.i || o.owner === b.owner || o.dead || b.dead) continue;
+        // closest approach during this frame (bullets are fast, so test the path, not just the end point)
+        const vx = b.vx - o.vx, vz = b.vz - o.vz;
+        const p0x = b.x - o.x - vx * dt, p0z = b.z - o.z - vz * dt;
+        const vv = vx * vx + vz * vz;
+        const t = vv > 1e-6 ? clamp(-(p0x * vx + p0z * vz) / vv, 0, dt) : 0;
+        const cx = p0x + vx * t, cz = p0z + vz * t, m = b.r + o.r + .15;
+        if (cx * cx + cz * cz < m * m) {
+          const hb = b.bh, ho = o.bh;
+          b.bh -= ho; o.bh -= hb;
+          if (b.bh <= 0) b.dead = true;
+          if (o.bh <= 0) o.dead = true;
+          if (nearPlayer(b.x, b.z)) emit({ t: 'clash', x: b.x, z: b.z });
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main update. inp = { moveX, moveZ, aim (radians | null), spin (bool), shooting (bool) }
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Railgun: hold fire to charge, then a hitscan beam pierces every shape and tank along a line
+// ---------------------------------------------------------------------------
+const nearBeam = [], beamSeen = new Set();
+// how far the beam travels from the muzzle (walls stop it)
+function beamReach(t) {
+  const sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
+  const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = t.beamRange;
+  for (let d = 2; d <= len; d += 2) if (touchesWall(x0 + sx * d, z0 + cz * d, .35)) return Math.max(0, d - 2);
+  return len;
+}
+function railTick(t, dt) {
+  if (t.railHold && t.cool <= 0) {
+    t.charge = Math.min(1, t.charge + dt / t.chargeTime);
+    if (t.charge >= 1) { fireBeam(t); t.charge = 0; t.cool = .6; }
+  } else t.charge = Math.max(0, t.charge - 1.5 * dt / t.chargeTime);    // let go early and the charge drains
+  t.railHold = false;
+  t.beamLen = t.charge > 0 ? beamReach(t) : 0;                          // the renderer draws the aiming laser with this
+}
+function fireBeam(t) {
+  const c = CLASSES[t.cls], sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
+  const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = beamReach(t);
+  const dmg = t.bh * t.dmgPerBh * c.beamMult, half = .9;               // same per-hit damage as a bullet, times the beam multiplier
+  // shapes: gather everything near the line, then test each against the segment (infinite pierce: no damage falloff)
+  beamSeen.clear();
+  for (let d = 0; d <= len + 10; d += 10) {
+    const k = Math.min(d, len);
+    for (const s of shapesNear(x0 + sx * k, z0 + cz * k, 10 + MAX_SHAPE_R, nearBeam)) beamSeen.add(s);
+  }
+  for (const s of beamSeen) {
+    if (s.dead) continue;
+    const rx = s.x - x0, rz = s.z - z0, along = rx * sx + rz * cz;
+    if (along < -s.radius || along > len + s.radius) continue;
+    if (Math.abs(rx * cz - rz * sx) <= s.radius + half) hurtShape(s, dmg, t);
+  }
+  for (const o of tanks.slice()) {
+    if (o === t || o.dead) continue;
+    const rx = o.px - x0, rz = o.pz - z0, along = rx * sx + rz * cz;
+    if (along < -o.radius || along > len + o.radius) continue;
+    if (Math.abs(rx * cz - rz * sx) > o.radius + half) continue;
+    hurtTank(o, dmg * (o.melee ? c.meleeResist : 1), t);                // melee tanks shrug the beam off
+    o.vx += sx * .8; o.vz += cz * .8;
+    emit({ t: 'hit', x: o.px, z: o.pz, mine: o === player });
+  }
+  const kick = c.recoil * (t.isPlayer ? 1 : .35);
+  t.vx -= sx * kick; t.vz -= cz * kick;
+  emit({ t: 'beam', x: x0, z: z0, aim: t.aim, len, hex: t.bulletHex, mine: t.isPlayer });
+  emit({ t: 'shot', x: t.px, z: t.pz, mine: t.isPlayer, heavy: true, rapid: false });
+}
+
+const botMove = { x: 0, z: 0 };
+
+export function update(dt, inp) {
+  G.t += dt;
+
+  if (G.respawns.length) {
+    const keep = [];
+    for (const r of G.respawns) {
+      if (r.when <= G.t) { if (r.kind === 'bot') spawnBot(); else newShape(r.kind === 'center'); } else keep.push(r);
+    }
+    G.respawns = keep;
+  }
+
+  // tank control + physics
+  for (const t of tanks.slice()) {
+    if (t.dead) continue;
+    t.cool -= dt;
+    let mx, mz;
+    if (t.isPlayer) {
+      mx = inp.moveX; mz = inp.moveZ;
+      if (inp.spin) t.aim -= CFG.SPIN_SPEED * dt;                     // clockwise as seen from above
+      else if (inp.aim !== null && inp.aim !== undefined) t.aim = inp.aim;
+      if (inp.shooting || G.auto) t.shoot();
+    } else { botThink(t, dt, botMove); mx = botMove.x; mz = botMove.z; }
+    if (t.rail) railTick(t, dt);
+    const f = Math.min(1, 5 * dt);
+    t.vx += (mx * t.speed - t.vx) * f;
+    t.vz += (mz * t.speed - t.vz) * f;
+    const lim = ARENA - t.radius;
+    t.px = clamp(t.px + t.vx * dt, -lim, lim);
+    t.pz = clamp(t.pz + t.vz * dt, -lim, lim);
+    const wr = resolveCircle(t.px, t.pz, t.radius);                  // slide along walls
+    if (wr.hit) {
+      t.px = wr.x; t.pz = wr.z;
+      const vn = t.vx * wr.nx + t.vz * wr.nz;
+      if (vn < 0) { t.vx -= vn * wr.nx; t.vz -= vn * wr.nz; }
+    }
+    if (!t.isPlayer) {                                               // bots that stop making progress pick a new destination
+      t.stuckT -= dt;
+      if (t.stuckT <= 0) {
+        t.stuckT = .7;
+        const moved = Math.hypot(t.px - t.lx, t.pz - t.lz);
+        t.lx = t.px; t.lz = t.pz;
+        if (Math.abs(mx) + Math.abs(mz) > .1 && moved < 2) {
+          if (++t.stuck >= 2) {
+            t.stuck = 0; t.target = null; t.think = 1.2; t.strafe *= -1;
+            const L2 = ARENA - 10;
+            t.wander = { x: clamp(t.px + rand(-120, 120), -L2, L2), z: clamp(t.pz + rand(-120, 120), -L2, L2) };
+          }
+        } else t.stuck = 0;
+      }
+    }
+    if (t.hp < t.maxHp && G.t - t.lastHit > t.regenDelay) t.hp = Math.min(t.maxHp, t.hp + t.maxHp * t.regen * dt);   // slow regen
+  }
+
+  // loaded shapes drift and spin (unloaded shapes stay frozen)
+  for (const s of loaded) {
+    s.x += s.vx * dt; s.z += s.vz * dt;
+    const lim = ARENA - s.radius;
+    if (Math.abs(s.x) > lim) { s.vx *= -1; s.x = clamp(s.x, -lim, lim); }
+    if (Math.abs(s.z) > lim) { s.vz *= -1; s.z = clamp(s.z, -lim, lim); }
+    const f = 1 - .15 * dt;
+    s.vx *= f; s.vz *= f;
+    s.rot += s.spin * dt;
+    gridMoveIfNeeded(s);
+    fixShapeAgainstWalls(s);
+  }
+
+  // tank / shape collisions
+  for (const t of tanks.slice()) {
+    if (t.dead) continue;
+    for (const s of shapesNear(t.px, t.pz, t.radius + MAX_SHAPE_R, nearTank)) {
+      if (s.dead) continue;
+      const dx = t.px - s.x, dz = t.pz - s.z, m = t.radius + s.radius;
+      if (Math.abs(dx) > m || Math.abs(dz) > m) continue;
+      const d = Math.hypot(dx, dz) || .001;
+      if (d < m) {
+        const nx = dx / d, nz = dz / d, push = m - d;
+        t.px += nx * push * .7; t.pz += nz * push * .7;
+        s.x -= nx * push * .3; s.z -= nz * push * .3; gridMoveIfNeeded(s); fixShapeAgainstWalls(s);
+        s.vx -= nx * 15 * dt; s.vz -= nz * 15 * dt;
+        hurtShape(s, t.bodyDmg * dt, t);
+        hurtTank(t, s.touch * dt, null);
+        if (t.dead) break;
+      }
+    }
+  }
+  // tank / tank collisions
+  const ts = tanks.slice();
+  for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+    const a = ts[i], b = ts[j];
+    if (a.dead || b.dead) continue;
+    const dx = a.px - b.px, dz = a.pz - b.pz, m = a.radius + b.radius;
+    if (Math.abs(dx) > m || Math.abs(dz) > m) continue;
+    const d = Math.hypot(dx, dz) || .001;
+    if (d < m) {
+      const nx = dx / d, nz = dz / d, push = (m - d) * .5;
+      a.px += nx * push; a.pz += nz * push; b.px -= nx * push; b.pz -= nz * push;
+      hurtTank(a, b.bodyDmg * dt * .6, b);
+      hurtTank(b, a.bodyDmg * dt * .6, a);
+    }
+  }
+
+  // collisions may have shoved tanks into walls: push them back out
+  for (const t of tanks) {
+    const wr = resolveCircle(t.px, t.pz, t.radius);
+    if (wr.hit) { t.px = wr.x; t.pz = wr.z; }
+  }
+
+  // bullets
+  const liveTanks = tanks.filter((t) => !t.dead);
+  for (const b of bullets) {
+    b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
+    if (b.life <= 0 || Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA) { b.dead = true; continue; }
+    if (b.gamma > 0) {
+      // Ease in, grow fastest through the middle, then ease out to the same size cap.
+      b.gammaElapsed += dt;
+      const progress = b.gammaDuration > 0 ? Math.min(1, b.gammaElapsed / b.gammaDuration) : 1;
+      const curve = progress * progress * (3 - 2 * progress); // smoothstep S-curve
+      b.r = b.gammaStartR + (b.gammaMaxR - b.gammaStartR) * curve;
+      b.size = b.r * 2;
+      if (progress >= 1) { b.dead = true; continue; } // pop as soon as max size is reached
+    }
+    const r = b.r;
+    if (touchesWall(b.x, b.z, r)) { b.dead = true; continue; }       // walls stop bullets
+    const dmg = b.bh * b.dpb;                                        // damage = current bullet health x damage-per-health
+    let hit = false;
+    for (const s of shapesNear(b.x, b.z, r + MAX_SHAPE_R, nearBullet)) {
+      if (s.dead) continue;
+      const m = s.radius + r, dx = s.x - b.x, dz = s.z - b.z;
+      if (dx * dx + dz * dz < m * m) {
+        const shapeHp = s.hp;
+        hurtShape(s, dmg, b.owner);
+        // If this bullet destroys the food, it can pass through by spending the
+        // equivalent amount of bullet health. Otherwise the impact stops it.
+        if (dmg >= shapeHp && b.dpb > 0) {
+          b.bh -= shapeHp / b.dpb;
+          if (b.bh <= 0) hit = true;
+        } else hit = true;
+        break;
+      }
+    }
+    if (!hit) {
+      for (const t of liveTanks) {
+        if (t === b.owner || t.dead) continue;
+        const m = t.radius + r, dx = t.px - b.x, dz = t.pz - b.z;
+        if (Math.abs(dx) < m && Math.abs(dz) < m && dx * dx + dz * dz < m * m) {
+          hurtTank(t, dmg, b.owner);
+          const n = Math.hypot(b.vx, b.vz) || 1;
+          t.vx += (b.vx / n) * .5; t.vz += (b.vz / n) * .5;           // small nudge only
+          if (nearPlayer(t.px, t.pz)) emit({ t: 'hit', x: t.px, z: t.pz, mine: t === player });
+          hit = true; break;
+        }
+      }
+    }
+    if (hit) b.dead = true;
+  }
+  clashBullets(dt);
+  let w = 0;
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i];
+    if (!b.dead) bullets[w++] = b;
+    else if (nearPlayer(b.x, b.z)) emit({ t: 'bulletPop', x: b.x, y: b.y, z: b.z, size: b.size, hex: b.hex });
+  }
+  bullets.length = w;
+
+  // remove destroyed shapes, queue respawns (middle-courtyard shapes respawn in the courtyard)
+  if (deadShapes.length) {
+    for (const s of deadShapes) {
+      gridRemove(s); loaded.delete(s); s.loaded = false;
+      G.respawns.push({ when: G.t + rand(4, 9), kind: s.center ? 'center' : 'shape' });
+    }
+    deadShapes.length = 0;
+  }
+
+  // slow tasks
+  G.slow += dt;
+  if (G.slow >= .15) { G.slow = 0; refreshLoaded(); }
+  G.popups = G.popups.filter((p) => p.expires > G.t);
+}
