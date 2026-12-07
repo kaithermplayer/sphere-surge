@@ -63,7 +63,7 @@ export const CLASSES = {
   // Hold fire to charge (about 5 s), then a hitscan beam pierces EVERYTHING in a line. Beam range comes from Bullet Speed.
   // Glass cannon: very low health, and its beam only does a third of the damage to melee tanks (the ones with Body Damage).
   RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'charge a piercing beam',
-    { bw: .55, bl: 2.7, rail: true, beamMult: 26, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
+    { bw: .55, bl: 2.7, rail: true, beamMult: 15, meleeResist: .35, bspeed: .5, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
