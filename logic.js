@@ -36,9 +36,9 @@ export const MAX_UPG = 12;
 export const RAIL = {
   COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
   COST_MAX: 1 / 6,      // ...and with Charge Speed maxed (MAX_UPG, so raising MAX_UPG later stretches this automatically)
-  CD_START: 1.5,        // seconds between shots with no upgrades
-  CD_MAX: .5,           // ...and with Charge Speed maxed
-  REGEN_DELAY: 3,       // seconds without firing before the bar refills
+  CD_START: 2.0,        // seconds between shots with no upgrades
+  CD_MAX: 1.0,           // ...and with Charge Speed maxed
+  REGEN_DELAY: 2,       // seconds without firing before the bar refills
   REGEN_BASE: .15,      // bar refilled per second (1 = whole bar)...
   REGEN_PER_POWER: .05, // ...plus this much per Beam Power point
   BEAM_HALF: 1.25,      // half-width of the beam's hit area (thicker than before)
