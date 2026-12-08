@@ -32,6 +32,17 @@ export const UPGRADE_NAMES_KIND = {
 };
 export const upgradeName = (i, kind) => (UPGRADE_NAMES_KIND[kind] || UPGRADE_NAMES)[i];
 export const MAX_UPG = 12;
+// Railgun energy bar tuning (Charge Speed reads as upg.reload, Beam Power as upg.bhealth)
+export const RAIL = {
+  COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
+  COST_MAX: 1 / 6,      // ...and with Charge Speed maxed (MAX_UPG, so raising MAX_UPG later stretches this automatically)
+  CD_START: 1.5,        // seconds between shots with no upgrades
+  CD_MAX: .5,           // ...and with Charge Speed maxed
+  REGEN_DELAY: 3,       // seconds without firing before the bar refills
+  REGEN_BASE: .15,      // bar refilled per second (1 = whole bar)...
+  REGEN_PER_POWER: .05, // ...plus this much per Beam Power point
+  BEAM_HALF: 1.25,      // half-width of the beam's hit area (thicker than before)
+};
 
 // XP needed to go from level L to L+1. The sum for levels 1..199 is about 3.5 million.
 export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
@@ -60,10 +71,12 @@ export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer', 'RAILGUN', 'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
     { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
-  // Hold fire to charge (about 5 s), then a hitscan beam pierces EVERYTHING in a line. Beam range comes from Bullet Speed.
+  // Energy-bar railgun: every shot costs part of the bar (1/2 with no upgrades, down to 1/6 at max Charge Speed) and fires a
+  // hitscan beam that pierces everything in a line. Beam range comes from Bullet Speed, Beam Power sets how well the beam
+  // punches through tanks with lots of Bullet Health (and how fast the bar refills).
   // Glass cannon: very low health, and its beam only does a third of the damage to melee tanks (the ones with Body Damage).
-  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'charge a piercing beam',
-    { bw: .55, bl: 2.7, rail: true, beamMult: 26, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
+  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'piercing beam, energy bar',
+    { bw: .55, bl: 2.7, rail: true, beamMult: 8, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
@@ -417,7 +430,7 @@ let tankSeq = 0;
 export class Tank {
   constructor(x, z, style, label, isPlayer = false) {
     this.id = ++tankSeq;                  // unique, so the admin panel can pick a specific tank
-    this.charge = 0; this.railHold = false; this.beamLen = 0;     // railgun state (charge is 0..1)
+    this.charge = 0; this.railHold = false; this.beamLen = 0; this.railInit = false; this.railIdle = 0; this.railReady = false;     // railgun state (charge = energy bar, 0..1)
     this.px = x; this.pz = z;
     this.style = style; this.label = label; this.isPlayer = isPlayer;
     this.shown = true;
@@ -463,9 +476,15 @@ export class Tank {
     this.regenDelay = Math.max(1.5, 6 - .25 * rg);                 // seconds without damage before healing starts (was 5)
     this.rail = !!c.rail;
     this.kind = this.melee ? 'melee' : this.rail ? 'rail' : 'gun';  // decides how the upgrade rows are named
-    this.chargeTime = Math.max(1.8, 5 * Math.pow(.9, u.reload));   // seconds to fully charge the beam
+    // Railgun: Charge Speed (reload stat) makes each shot cheaper AND shortens the wait between shots.
+    const cs = Math.min(1, u.reload / MAX_UPG);
+    this.railCost = RAIL.COST_START + (RAIL.COST_MAX - RAIL.COST_START) * cs;       // share of the bar per shot (1/2 -> 1/6)
+    this.railCooldown = RAIL.CD_START + (RAIL.CD_MAX - RAIL.CD_START) * cs;         // seconds between shots (1.5 -> 0.5)
+    this.railRegen = RAIL.REGEN_BASE + RAIL.REGEN_PER_POWER * u.bhealth;           // Beam Power refills the bar faster
+    this.beamPower = 6 * bhFactor;                                                  // compared with the target's bullet health to punch through
     this.beamRange = Math.min(900, this.bspeed * 3);               // bullet speed = beam range
-    if (!this.rail) { this.charge = 0; this.railHold = false; this.beamLen = 0; }
+    if (!this.rail) { this.charge = 0; this.railHold = false; this.beamLen = 0; this.railInit = false; this.railReady = false; }
+    else if (!this.railInit) { this.railInit = true; this.charge = 1; this.railIdle = 0; }   // a fresh railgun starts with a full bar
     this.barrels = c.barrels;
     this.muzzleLen = .35 + c.bl;
   }
@@ -883,17 +902,23 @@ function beamReach(t) {
   return len;
 }
 function railTick(t, dt) {
-  if (t.railHold && t.cool <= 0) {
-    t.charge = Math.min(1, t.charge + dt / t.chargeTime);
-    if (t.charge >= 1) { fireBeam(t); t.charge = 0; t.cool = .6; }
-  } else t.charge = Math.max(0, t.charge - 1.5 * dt / t.chargeTime);    // let go early and the charge drains
+  if (t.railHold && t.cool <= 0 && t.charge >= t.railCost - 1e-6) {
+    fireBeam(t);
+    t.charge = Math.max(0, t.charge - t.railCost);
+    t.cool = t.railCooldown;                                             // Charge Speed also sets how soon the next shot can go
+    t.railIdle = 0;
+  } else {
+    t.railIdle += dt;
+    if (t.railIdle >= RAIL.REGEN_DELAY) t.charge = Math.min(1, t.charge + t.railRegen * dt);   // refill once you stop shooting for a while
+  }
   t.railHold = false;
-  t.beamLen = t.charge > 0 ? beamReach(t) : 0;                          // the renderer draws the aiming laser with this
+  t.railReady = t.cool <= 0 && t.charge >= t.railCost - 1e-6;
+  t.beamLen = t.railReady ? beamReach(t) : 0;                           // the renderer draws the thin aiming laser with this
 }
 function fireBeam(t) {
   const c = CLASSES[t.cls], sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
   const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = beamReach(t);
-  const dmg = t.bh * t.dmgPerBh * c.beamMult, half = .9;               // same per-hit damage as a bullet, times the beam multiplier
+  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * t.upg.bhealth) * c.beamMult, half = RAIL.BEAM_HALF;   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
   // shapes: gather everything near the line, then test each against the segment (infinite pierce: no damage falloff)
   beamSeen.clear();
   for (let d = 0; d <= len + 10; d += 10) {
@@ -911,7 +936,9 @@ function fireBeam(t) {
     const rx = o.px - x0, rz = o.pz - z0, along = rx * sx + rz * cz;
     if (along < -o.radius || along > len + o.radius) continue;
     if (Math.abs(rx * cz - rz * sx) > o.radius + half) continue;
-    hurtTank(o, dmg * (o.melee ? c.meleeResist : 1), t);                // melee tanks shrug the beam off
+    // melee tanks shrug the beam off; everyone else resists in proportion to their Bullet Health vs our Beam Power
+    const pen = o.melee ? c.meleeResist : Math.min(1.2, Math.max(.25, Math.pow(t.beamPower / Math.max(1, o.bh), .75)));
+    hurtTank(o, dmg * pen, t);
     o.vx += sx * .8; o.vz += cz * .8;
     emit({ t: 'hit', x: o.px, z: o.pz, src: o.id });
   }

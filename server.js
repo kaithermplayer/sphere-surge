@@ -101,7 +101,7 @@ class Conn {
       const msg = Buffer.concat(this.frag); this.frag = []; this.fragLen = 0;
       const now = Date.now();                                             // at most ~100 messages a second per connection
       if (now - this.msgWindow > 1000) { this.msgWindow = now; this.msgs = 0; }
-      if (++this.msgs > 100) return this.close(1008, 'too many messages');
+      if (++this.msgs > 200) return this.close(1008, 'too many messages');
       if (this.fragOp === 0x1) this.onText(msg.toString('utf8'));
     }
   }
@@ -205,12 +205,13 @@ async function hello(c, m) {
   L.spawnHuman(tank);
   c.tank = tank; c.uid = id.uid; c.role = id.role; c.perms = perms; c.label = label;
   c.known = { tanks: new Set(), bullets: new Set(), shapes: new Map() };
+  c.view = VIEW;                                   // how far this player can see; they report their render distance with a 'view' message
   c.inT = Date.now(); c.evq = []; c.wasDead = false; c.diedAt = 0; c.adminT = 0; c.adminN = 0; c.respawnAt = 0;
   players.add(c);
   log(`+ ${label}${id.uid ? ' (account' + (id.role ? ', ' + id.role : '') + ')' : ' (guest)'}  players: ${players.size}`);
   c.send(JSON.stringify({
     t: 'welcome', id: tank.id, label, verified: tank.verified, role: id.role, perms, walls: WALLS, arena: L.CFG.ARENA,
-    view: VIEW, tickHz: TICK_HZ, snapEvery: SNAP_EVERY,
+    view: VIEW, maxView: L.CFG.RENDER_MAX, tickHz: TICK_HZ, snapEvery: SNAP_EVERY,
   }));
 }
 
@@ -233,9 +234,11 @@ function onMessage(c, text) {
       t.inp.moveX = mx; t.inp.moveZ = mz;
       t.inp.aim = m.aim === null || m.aim === undefined ? null : num(m.aim, -1000, 1000, 0);
       t.inp.spin = !!m.sp; t.inp.shooting = !!m.sh;
+      if (!t.dead && !t.inp.spin && t.inp.aim !== null) t.aim = t.inp.aim;   // aim takes effect at once, so a shot fired this tick leaves along the barrel the player sees
       c.inT = Date.now();
       break;
     }
+    case 'view': c.view = num(m.r, L.CFG.RENDER_MIN, L.CFG.RENDER_MAX, VIEW); break;
     case 'up': if (!t.dead && L.UPGRADES.includes(m.k)) t.upgrade(m.k); break;
     case 'evo': if (!t.dead && typeof m.c === 'string' && t.evolveOptions().includes(m.c)) t.evolve(m.c); break;
     case 'reset': if (!t.dead) t.resetBuild(); break;
@@ -280,10 +283,9 @@ function drop(c) {
 // snapshots: what one player gets to see (everything within VIEW units), sent 20 times a second
 // ---------------------------------------------------------------------------
 const CLS_INDEX = Object.fromEntries(L.CLASS_KEYS.map((k, i) => [k, i]));
-const R2 = VIEW * VIEW;
 
 function snapshot(c) {
-  const me = c.tank, px = me.px, pz = me.pz, known = c.known, now = performance.now();
+  const me = c.tank, px = me.px, pz = me.pz, known = c.known, now = performance.now(), R2 = c.view * c.view;
 
   const tk = [], tn = [], seenT = new Set();
   for (const t of L.tanks) {
@@ -302,7 +304,7 @@ function snapshot(c) {
     if (dx * dx + dz * dz > R2) continue;
     seenB.add(b.id);
     bl.push(b.id, r1(b.x), r1(b.z), r2(b.r));
-    if (!known.bullets.has(b.id)) { known.bullets.add(b.id); bn.push([b.id, b.hex, r2(b.y)]); }
+    if (!known.bullets.has(b.id)) { known.bullets.add(b.id); bn.push([b.id, b.hex, r2(b.y), b.owner ? b.owner.id : 0]); }
   }
   for (const id of known.bullets) if (!seenB.has(id)) known.bullets.delete(id);
 
@@ -313,9 +315,10 @@ function snapshot(c) {
     if (dx * dx + dz * dz > R2) continue;
     seenS.add(s.id);
     const rec = known.shapes.get(s.id), moving = Math.abs(s.vx) + Math.abs(s.vz) > .05;
-    if (!rec || (moving && now - rec.at > 500) || (!moving && rec.moving)) {
-      sh.push([s.id, s.k, r2(s.x), r2(s.z), r2(s.rot), r2(s.vx), r2(s.vz), r2(s.spin)]);
-      known.shapes.set(s.id, { at: now, moving });
+    const hp = Math.max(0, Math.ceil(s.hp));
+    if (!rec || rec.hp !== hp || (moving && now - rec.at > 500) || (!moving && rec.moving)) {      // (also re-sent whenever its health changes, for the health bar)
+      sh.push([s.id, s.k, r2(s.x), r2(s.z), r2(s.rot), r2(s.vx), r2(s.vz), r2(s.spin), hp]);
+      known.shapes.set(s.id, { at: now, moving, hp });
     }
   }
   for (const id of known.shapes.keys()) if (!seenS.has(id)) { shx.push(id); known.shapes.delete(id); }
@@ -349,13 +352,16 @@ function step() {
         if (e.to !== undefined) { if (e.to === c.tank.id) c.evq.push(e); }
         else if (typeof e.x === 'number') {
           const dx = e.x - c.tank.px, dz = e.z - c.tank.pz;
-          if (dx * dx + dz * dz < (VIEW + 20) * (VIEW + 20)) c.evq.push(e);
+          if (dx * dx + dz * dz < (c.view + 20) * (c.view + 20)) c.evq.push(e);
         }
       }
     }
     evs.length = 0;
   }
   const now = Date.now();
+  let want = VIEW;                                          // the world is simulated as far out as the farthest-seeing player needs
+  for (const c of players) if (c.view > want) want = c.view;
+  if (want !== L.G.render) L.setRender(want);
   for (const c of players) {
     if (c.tank.dead && !c.wasDead) { c.wasDead = true; c.diedAt = now; }
     if (now - c.inT > 1000) { const i = c.tank.inp; i.moveX = i.moveZ = 0; i.shooting = false; i.spin = false; }   // tab went quiet: stand still, stop shooting

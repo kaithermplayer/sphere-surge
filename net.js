@@ -23,7 +23,7 @@ export const state = {
 export const hooks = { onDisconnect: null };
 
 let ws = null, soloId = null, savedRender = null;
-let myKey = '', srv = null, lastSend = 0, lastShoot = false, pingT = 0;
+let myKey = '', srv = null, lastSend = 0, lastShoot = false, pingT = 0, lastView = 0, lastIn = null;
 const remote = new Map();        // tank id -> mirror Tank
 const bmap = new Map();          // bullet id -> bullet
 const bstatic = new Map();       // bullet id -> { hex, y } (sent once)
@@ -33,7 +33,7 @@ const smap = new Map();          // shape id -> shape
 class Track {
   constructor() { this.s = []; }
   push(at, x, z, a) { this.s.push({ at, x, z, a }); if (this.s.length > 8) this.s.shift(); }
-  sample(rt, out) {
+  sample(rt, out, cap = 120) {
     const s = this.s, n = s.length;
     if (!n) return false;
     if (rt <= s[0].at || n === 1) { out.x = s[0].x; out.z = s[0].z; out.a = s[0].a; return true; }
@@ -47,7 +47,7 @@ class Track {
           out.a = p.a + d * f;
           return true;
         }
-        const dt = Math.max(1, q.at - p.at), t = Math.min(rt - q.at, 120);         // snapshot is late: coast a little, then hold
+        const dt = Math.max(1, q.at - p.at), t = Math.min(rt - q.at, cap);         // snapshot is late: coast a little, then hold
         out.x = q.x + (q.x - p.x) / dt * t; out.z = q.z + (q.z - p.z) / dt * t; out.a = q.a;
         return true;
       }
@@ -113,7 +113,7 @@ function enter(m) {
   player.id = m.id; player.label = m.label; player.verified = !!m.verified; player.isPlayer = true;
   player.dead = true;                                   // alive as soon as the first snapshot says so
   Object.assign(state, { online: true, ready: false, id: m.id, view: m.view, role: m.role || '', perms: m.perms || {}, error: '', targets: [], lb: [] });
-  myKey = ''; srv = null; lastSend = 0; pingT = 0;
+  myKey = ''; srv = null; lastSend = 0; pingT = 0; lastView = 0; lastIn = null;
 }
 
 // Go back to the offline world. The caller rebuilds its own world (L.initWorld) afterwards.
@@ -170,7 +170,7 @@ function applySnapshot(m) {
     if (id === state.id) {
       srv = { at, x, z, vx, vz };
       if (wasDead && !player.dead) { player.px = x; player.pz = z; player.vx = vx; player.vz = vz; player.aim = aim; }
-      player.charge = charge; player.beamLen = beamLen;
+      player.charge = charge; player.beamLen = beamLen; player.railReady = beamLen > 0;
       continue;
     }
     seen.add(id);
@@ -180,7 +180,7 @@ function applySnapshot(m) {
       t.ck = ck; t.cls = CLASS_KEYS[ci] || 'basic'; t.clsVer++; t.level = level; t.recalc();
     }
     if (hp < t.hp) t.lastHit = G.t;
-    t.maxHp = maxHp; t.hp = hp; t.charge = charge; t.beamLen = beamLen; t.vx = vx; t.vz = vz;
+    t.maxHp = maxHp; t.hp = hp; t.charge = charge; t.beamLen = beamLen; t.railReady = beamLen > 0; t.vx = vx; t.vz = vz;
     t.shown = true; t.dead = false;
     if (t.fresh) { t.fresh = false; t.px = x; t.pz = z; t.aim = aim; }
     t.track.push(at, x, z, aim);
@@ -192,14 +192,14 @@ function applySnapshot(m) {
   }
 
   // --- bullets ---
-  if (m.bn) for (const [id, hex, y] of m.bn) bstatic.set(id, { hex, y });
+  if (m.bn) for (const [id, hex, y, own] of m.bn) bstatic.set(id, { hex, y, own: own === state.id });
   const seenB = new Set();
   for (let i = 0; i < m.bl.length; i += 4) {
     const id = m.bl[i], x = m.bl[i + 1], z = m.bl[i + 2], r = m.bl[i + 3];
     let b = bmap.get(id);
     if (!b) {
       const st = bstatic.get(id) || { hex: 0xffffff, y: .6 };
-      b = { id, x, z, y: st.y, r, size: r * 2, hex: st.hex, vx: 0, vz: 0, dead: false, track: new Track(), endAt: 0 };
+      b = { id, x, z, y: st.y, r, size: r * 2, hex: st.hex, vx: 0, vz: 0, dead: false, track: new Track(), endAt: 0, own: !!st.own };
       bmap.set(id, b); bullets.push(b);
     }
     b.r = r; b.size = r * 2; b.endAt = 0;
@@ -209,13 +209,13 @@ function applySnapshot(m) {
   for (const [id, b] of bmap) if (!seenB.has(id) && !b.endAt) b.endAt = at;       // stays until the interpolation catches up
 
   // --- shapes ---
-  if (m.sh) for (const [id, k, x, z, rot, vx, vz, spin] of m.sh) {
+  if (m.sh) for (const [id, k, x, z, rot, vx, vz, spin, hp] of m.sh) {
     let s = smap.get(id);
     if (!s) {
       const sp = L.SHAPE_SPECS[k];
-      s = { id, k, kind: sp.kind, radius: sp.r * .95, x, z, rot, vx, vz, spin, dead: false };
+      s = { id, k, kind: sp.kind, radius: sp.r * .95, x, z, rot, vx, vz, spin, dead: false, hp: hp === undefined ? sp.hp : hp, maxHp: sp.hp };
       smap.set(id, s); loaded.add(s);
-    } else { s.x = x; s.z = z; s.rot = rot; s.vx = vx; s.vz = vz; s.spin = spin; }
+    } else { s.x = x; s.z = z; s.rot = rot; s.vx = vx; s.vz = vz; s.spin = spin; if (hp !== undefined) s.hp = hp; }
   }
   if (m.shx) for (const id of m.shx) { const s = smap.get(id); if (s) { loaded.delete(s); smap.delete(id); } }
 
@@ -231,7 +231,7 @@ function applySnapshot(m) {
 export function tick(dt, inp) {
   const now = performance.now();
   L.clientTick(dt);
-  if (G.render > state.view) G.render = state.view;
+  if (G.render !== lastView) { lastView = G.render; send({ t: 'view', r: G.render }); }       // tell the server how far you can see
 
   // --- your tank: move right away, ease towards where the server says you are ---
   if (!player.dead) {
@@ -253,14 +253,16 @@ export function tick(dt, inp) {
 
   // --- everyone else, a little in the past ---
   const rt = now - INTERP_MS;
+  const rtOwn = now + Math.min(state.rtt / 2, 120);                      // your own bullets are not delayed: they are drawn where the server has them by now
   for (const t of remote.values()) {
     if (t.track.sample(rt, tmp)) { t.px = tmp.x; t.pz = tmp.z; t.aim = tmp.a; }
   }
   let w = 0;
   for (let i = 0; i < bullets.length; i++) {
     const b = bullets[i];
-    if (b.endAt && rt >= b.endAt) { bmap.delete(b.id); bstatic.delete(b.id); continue; }
-    if (b.track.sample(rt, tmp)) { b.x = tmp.x; b.z = tmp.z; }
+    const brt = b.own ? rtOwn : rt;
+    if (b.endAt && brt >= b.endAt) { bmap.delete(b.id); bstatic.delete(b.id); continue; }
+    if (b.track.sample(brt, tmp, b.own ? 260 : 120)) { b.x = tmp.x; b.z = tmp.z; }
     bullets[w++] = b;
   }
   bullets.length = w;
@@ -269,12 +271,14 @@ export function tick(dt, inp) {
     const f = 1 - .15 * dt; s.vx *= f; s.vz *= f;
   }
 
-  // --- tell the server what you are doing (30 times a second, immediately when you start or stop shooting) ---
+  // --- tell the server what you are doing: at once when something changes (up to INPUT_HZ), and 5 times a second when nothing does ---
   const shooting = !!inp.shooting;
-  if (now - lastSend >= 1000 / INPUT_HZ || shooting !== lastShoot) {
-    lastSend = now; lastShoot = shooting;
-    const r2 = (v) => Math.round(v * 100) / 100;
-    send({ t: 'in', mx: r2(inp.moveX), mz: r2(inp.moveZ), aim: inp.aim === null || inp.aim === undefined ? null : r2(inp.aim), sp: inp.spin ? 1 : 0, sh: shooting ? 1 : 0 });
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const cur = { mx: r2(inp.moveX), mz: r2(inp.moveZ), aim: inp.aim === null || inp.aim === undefined ? null : r2(inp.aim), sp: inp.spin ? 1 : 0, sh: shooting ? 1 : 0 };
+  const changed = !lastIn || cur.mx !== lastIn.mx || cur.mz !== lastIn.mz || cur.aim !== lastIn.aim || cur.sp !== lastIn.sp || cur.sh !== lastIn.sh;
+  if ((changed && now - lastSend >= 1000 / INPUT_HZ - 2) || shooting !== lastShoot || now - lastSend >= 200) {
+    lastSend = now; lastShoot = shooting; lastIn = cur;
+    send({ t: 'in', ...cur });                                          // the current aim always goes along with a shot
   }
   if (now - pingT > 2000) { pingT = now; send({ t: 'ping', c: now }); }
 }
