@@ -1,6 +1,7 @@
 // accounts.js - optional login / sign-up on top of Firebase Auth + Firestore.
 // The Firebase SDK is loaded lazily, so if it is blocked, offline or not configured the game still runs (as guest).
 import { FIREBASE_CONFIG } from './firebase-config.js';
+import { PERMS } from './perms.js';
 
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 export const USERNAME_RE = /^[A-Za-z0-9_]{3,14}$/;
@@ -58,14 +59,7 @@ async function loadProfile(user, tries) {
   }
 }
 
-// What each staff role may do. Add a role or permission here (e.g. give testers a tester tank later).
-//   panel: admin panel   storm: the STORM tank   owner: the Owner panel (give roles, verify players)
-//   god: god mode   uncapped: the admin 'bypass limit' goes past 100 points per stat
-const PERMS = {
-  owner: { panel: true, storm: true, owner: true, god: true, uncapped: true },
-  admin: { panel: true, storm: true },
-  tester: { panel: true },
-};
+// What each staff role may do lives in perms.js (shared with the game server).
 export const can = (perm) => !!(state.staff && (PERMS[state.staff.role] || {})[perm]);
 
 // Staff list: Firestore collection "staff", document ID = the player's username in lowercase, field  role  =
@@ -119,6 +113,12 @@ export async function claimUsername(username) {            // for a signed-in ac
   state.profile = await claim(state.user, username);
   state.needsUsername = false;
   emit();
+}
+
+// a fresh Firebase ID token: the game server uses it to check who you are (and your staff role) before you join
+export async function getIdToken() {
+  if (!fb || !state.user) return null;
+  try { return await state.user.getIdToken(); } catch (e) { return null; }
 }
 
 export async function logIn(email, password) { need(); await fb.authM.signInWithEmailAndPassword(fb.auth, email, password); }

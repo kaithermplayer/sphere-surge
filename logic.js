@@ -10,7 +10,7 @@ export const CFG = {
   NUM_BOTS: 14,
   MAX_BOTS: 80,
   MAX_BULLETS: 420,
-  MAX_LEVEL: 1000,
+  MAX_LEVEL: 200,
   POINT_LEVELS: 60,    // you earn an upgrade point on every level up to this level
   SPIN_SPEED: 4.2,     // radians per second when Spin is on (clockwise)
   COMBAT_TIME: 15,     // seconds after shooting / being hit by a tank before you can Reset
@@ -32,17 +32,6 @@ export const UPGRADE_NAMES_KIND = {
 };
 export const upgradeName = (i, kind) => (UPGRADE_NAMES_KIND[kind] || UPGRADE_NAMES)[i];
 export const MAX_UPG = 12;
-// Railgun energy bar tuning (Charge Speed reads as upg.reload, Beam Power as upg.bhealth)
-export const RAIL = {
-  COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
-  COST_MAX: 1 / 3.5,      // ...and with Charge Speed maxed (MAX_UPG, so raising MAX_UPG later stretches this automatically)
-  CD_START: 2.0,        // seconds between shots with no upgrades
-  CD_MAX: 1.0,           // ...and with Charge Speed maxed
-  REGEN_DELAY: 2,       // seconds without firing before the bar refills
-  REGEN_BASE: .15,      // bar refilled per second (1 = whole bar)...
-  REGEN_PER_POWER: .05, // ...plus this much per Beam Power point
-  BEAM_HALF: 1.25,      // half-width of the beam's hit area (thicker than before)
-};
 
 // XP needed to go from level L to L+1. The sum for levels 1..199 is about 3.5 million.
 export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
@@ -70,13 +59,11 @@ const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) *
 export const CLASSES = {
   basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer', 'RAILGUN', 'STORM'], '', { recoil: .5 }),
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
-    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 2, life: 2.8, size: 1.2, hp: .75, admin: true }),
-  // Energy-bar railgun: every shot costs part of the bar (1/2 with no upgrades, down to 1/6 at max Charge Speed) and fires a
-  // hitscan beam that pierces everything in a line. Beam range comes from Bullet Speed, Beam Power sets how well the beam
-  // punches through tanks with lots of Bullet Health (and how fast the bar refills).
+    { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
+  // Hold fire to charge (about 5 s), then a hitscan beam pierces EVERYTHING in a line. Beam range comes from Bullet Speed.
   // Glass cannon: very low health, and its beam only does a third of the damage to melee tanks (the ones with Body Damage).
-  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'piercing beam, energy bar',
-    { bw: .55, bl: 2.7, rail: true, beamMult: 8, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
+  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'charge a piercing beam',
+    { bw: .55, bl: 2.7, rail: true, beamMult: 26, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
   // ----- level 15
   double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
     { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
@@ -157,6 +144,7 @@ export const SHAPE_SPECS = [
 export const BOT_NAMES = ['Axiom', 'Blitz', 'Cobalt', 'Dune', 'Echo', 'Flux', 'Gizmo', 'Havoc',
   'Ion', 'Jinx', 'Kilo', 'Lumen', 'Moxie', 'Nova', 'Orbit', 'Pixel'];
 // { body, cap } - coloured body with a contrasting centre cap, like Roblox Tank Game
+export const CLASS_KEYS = Object.keys(CLASSES);   // the network protocol sends classes as indexes into this list
 export const PLAYER_STYLE = { body: [200, .50, .95], cap: [0, .80, .90] };
 export const BOT_STYLES = [
   { body: [20, .55, .95], cap: [210, .80, .85] }, { body: [120, .50, .85], cap: [300, .60, .80] },
@@ -172,12 +160,9 @@ export const G = {
   popups: [],            // { msg, expires }
   respawns: [],          // { when, kind: 'bot' | 'shape' | 'center' }
   slow: 99,
-  god: false,            // admin: take no damage
-  bypass: false,         // admin: ignore the per-stat upgrade cap
-  bypassCap: 100,        // ...up to this many points per stat (main.js raises it for the owner)
-  staff: false,          // signed-in admin/tester: may pick admin-only tanks (STORM). Set from main.js
 };
 export const tanks = [];
+export const humans = [];            // SERVER ONLY: the tanks of connected players (single player leaves this empty and uses `player`)
 export const bullets = [];
 export const loaded = new Set();   // shapes close enough to the player to be drawn
 export const events = [];          // things that happened this frame (pops, shots, hits...). The renderer drains it.
@@ -185,20 +170,32 @@ export const walls = [];           // oriented rectangles { x, z, hw, hd, rot, c
 const grid = new Map();            // cell key -> ShapeData[]
 const wallCells = new Map();       // cell key -> walls touching that cell
 const deadShapes = [];
+let shapeSeq = 0, bulletSeq = 0;
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cellKey = (i, j) => i * 1024 + j;
 
 function emit(e) { if (events.length < 400) events.push(e); }
+// is (x, z) close enough to a human to matter? (on the server: any connected player, otherwise just you)
 function nearPlayer(x, z, extra = 4) {
-  const dx = x - player.px, dz = z - player.pz, r = G.render + extra;
-  return dx * dx + dz * dz < r * r;
+  const r = G.render + extra, r2 = r * r;
+  if (humans.length) {
+    for (const h of humans) { if (h.dead) continue; const dx = x - h.px, dz = z - h.pz; if (dx * dx + dz * dz < r2) return true; }
+    return false;
+  }
+  const dx = x - player.px, dz = z - player.pz;
+  return dx * dx + dz * dz < r2;
 }
 
 export function addPopup(msg) {
   G.popups.unshift({ msg, expires: G.t + 3 });
   G.popups.length = Math.min(G.popups.length, 2);
+}
+// a popup for one tank: shown directly in single player, sent to that player's client on the server
+function popupFor(t, msg) {
+  if (t === player) addPopup(msg);
+  else if (t.isPlayer) emit({ t: 'popup', to: t.id, msg });
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +383,7 @@ function newShape(center = false) {
   }
   const a = rand(0, Math.PI * 2), v = rand(.3, 1.2);
   const s = {
-    k, kind: sp.kind, hp: sp.hp, maxHp: sp.hp, xpVal: sp.xp, touch: sp.touch, radius: sp.r * .95,
+    id: ++shapeSeq, k, kind: sp.kind, hp: sp.hp, maxHp: sp.hp, xpVal: sp.xp, touch: sp.touch, radius: sp.r * .95,
     x, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, spin: rand(-.7, .7), rot: rand(0, 6.28),
     dead: false, loaded: false, center, ci: 0, cj: 0,
   };
@@ -420,7 +417,7 @@ let tankSeq = 0;
 export class Tank {
   constructor(x, z, style, label, isPlayer = false) {
     this.id = ++tankSeq;                  // unique, so the admin panel can pick a specific tank
-    this.charge = 0; this.railHold = false; this.beamLen = 0; this.railInit = false; this.railIdle = 0; this.railReady = false;     // railgun state (charge = energy bar, 0..1)
+    this.charge = 0; this.railHold = false; this.beamLen = 0;     // railgun state (charge is 0..1)
     this.px = x; this.pz = z;
     this.style = style; this.label = label; this.isPlayer = isPlayer;
     this.shown = true;
@@ -431,6 +428,9 @@ export class Tank {
     this.lx = x; this.lz = z; this.stuckT = .7; this.stuck = 0;       // bots use these to get unstuck from walls
     this.fixedClass = false; this.admin = false;                       // admin-spawned bots keep the class they were given
     this.combatUntil = -1;
+    // per-tank permissions (set by main.js in single player, by the server online)
+    this.god = false; this.bypass = false; this.bypassCap = 100; this.staffTanks = false; this.verified = false;
+    this.inp = null;                                   // server: this player's latest input
     this.initStats();
   }
   initStats() {
@@ -446,40 +446,33 @@ export class Tank {
     const u = this.upg, c = CLASSES[this.cls], lv = this.level;
     this.sizeF = (1 + 1.2 * (1 - Math.exp(-(lv - 1) / 70))) * c.size;      // grows, then levels off
     this.radius = 1.15 * this.sizeF;
-    this.maxHp = (60 + 13 * u.health + 5 * (lv - 1)) * c.hp;
+    this.maxHp = (60 + 18 * u.health + 6 * (lv - 1)) * c.hp;
     // Bullet health drives BOTH clashes and damage: a bullet deals (its current health) x dmgPerBh.
     // Upgrading Bullet Health therefore multiplies damage; the Damage stat and levels only scale it gently.
-    const bhFactor = (6 + 2.2 * u.bhealth + .04 * (lv - 1)) / 6;
+    const bhFactor = (6 + 3 * u.bhealth + .05 * (lv - 1)) / 6;
     this.bh = 6 * c.pen * bhFactor;
-    this.dmgPerBh = (5 + .6 * u.damage) * (1 + .0015 * (lv - 1)) * c.dmg / (6 * c.pen);
-    this.bspeed = (24 + 2.2 * u.bspeed) * c.bspeed;
-    this.reload = Math.max(.045, .55 * Math.pow(.91, u.reload) * c.reload);
-    this.speed = Math.max(7, 12 + .55 * u.move - .03 * lv) * c.speed;
+    this.dmgPerBh = (5 + .8 * u.damage) * (1 + .002 * (lv - 1)) * c.dmg / (6 * c.pen);
+    this.bspeed = (24 + 3 * u.bspeed) * c.bspeed;
+    this.reload = Math.max(.045, .55 * Math.pow(.88, u.reload) * c.reload);
+    this.speed = Math.max(7, 12 + .8 * u.move - .03 * lv) * c.speed;
     // Melee tanks (no barrels): the Damage stat becomes Body Damage and the Bullet Health stat becomes Health Regen.
     this.melee = c.barrels.length === 0;
-    this.bodyDmg = 10 * c.body * (this.melee ? (1 + .12 * u.damage) * (1 + .0015 * (lv - 1)) : 1);
+    this.bodyDmg = 10 * c.body * (this.melee ? (1 + .16 * u.damage) * (1 + .002 * (lv - 1)) : 1);
     const rg = this.melee ? u.bhealth : 0;                         // regen points (only melee tanks can spend them)
-    this.regen = Math.min(.3, .01 + .006 * rg);                    // share of max health healed per second (was a flat 3%)
-    this.regenDelay = Math.max(2, 6 - .2 * rg);                 // seconds without damage before healing starts (was 5)
+    this.regen = Math.min(.4, .01 + .008 * rg);                    // share of max health healed per second (was a flat 3%)
+    this.regenDelay = Math.max(1.5, 6 - .25 * rg);                 // seconds without damage before healing starts (was 5)
     this.rail = !!c.rail;
     this.kind = this.melee ? 'melee' : this.rail ? 'rail' : 'gun';  // decides how the upgrade rows are named
-    // Railgun: Charge Speed (reload stat) makes each shot cheaper AND shortens the wait between shots.
-    const cs = Math.min(1, u.reload / MAX_UPG);
-    this.railCost = RAIL.COST_START + (RAIL.COST_MAX - RAIL.COST_START) * cs;       // share of the bar per shot (1/2 -> 1/6)
-    this.railCooldown = RAIL.CD_START + (RAIL.CD_MAX - RAIL.CD_START) * cs;         // seconds between shots (1.5 -> 0.5)
-    this.railRegen = RAIL.REGEN_BASE + RAIL.REGEN_PER_POWER * u.bhealth;           // Beam Power refills the bar faster
-    this.beamPower = 6 * (6 + 2.2 * u.bhealth + .04 * (lv - 1)) / 6;               // compared with the target's bullet health to punch through
+    this.chargeTime = Math.max(1.8, 5 * Math.pow(.9, u.reload));   // seconds to fully charge the beam
     this.beamRange = Math.min(900, this.bspeed * 3);               // bullet speed = beam range
-    if (!this.rail) { this.charge = 0; this.railHold = false; this.beamLen = 0; this.railInit = false; this.railReady = false; }
-    else if (!this.railInit) { this.railInit = true; this.charge = 1; this.railIdle = 0; }   // a fresh railgun starts with a full bar
-    if (this.hp > this.maxHp) this.hp = this.maxHp;                 // safety net: health can never exceed max health
+    if (!this.rail) { this.charge = 0; this.railHold = false; this.beamLen = 0; }
     this.barrels = c.barrels;
     this.muzzleLen = .35 + c.bl;
   }
   need() { return xpNeed(this.level); }
-  // every evolution this tank can see (admin-only tanks like STORM are hidden unless G.staff allows them)
+  // every evolution this tank can see (admin-only tanks like STORM are hidden unless this tank has staffTanks)
   evolveChoices() {
-    return CLASSES[this.cls].nxt.filter((n) => !CLASSES[n].admin || (this.isPlayer && G.staff));
+    return CLASSES[this.cls].nxt.filter((n) => !CLASSES[n].admin || (this.isPlayer && this.staffTanks));
   }
   evolveOptions() {
     return this.evolveChoices().filter((n) => CLASSES[n].lvl <= this.level);
@@ -493,8 +486,8 @@ export class Tank {
     const ratio = this.hp / this.maxHp;
     this.cls = cls; this.clsVer++;
     this.recalc();
-    this.hp = Math.min(this.maxHp, this.maxHp * Math.max(ratio, .6));   // keep your health PERCENTAGE (at least 60%), never above the new max
-    if (this.isPlayer) { emit({ t: 'evolve' }); }
+    this.hp = Math.max(this.hp, this.maxHp * Math.max(ratio, .6));
+    if (this.isPlayer) emit({ t: 'evolve', to: this.id });
   }
   combatLeft() { return Math.max(0, this.combatUntil - G.t); }
   canReset() { return !this.dead && this.combatLeft() <= 0; }
@@ -506,7 +499,7 @@ export class Tank {
     this.points = this.pointsTotal;
     this.recalc();
     this.hp = Math.min(this.maxHp, Math.max(this.hp, this.maxHp * .6));
-    if (this.isPlayer) { emit({ t: 'reset' }); }
+    if (this.isPlayer) emit({ t: 'reset', to: this.id });
     return true;
   }
   gainXp(amt, reason = '') {
@@ -516,7 +509,7 @@ export class Tank {
       if (this.level <= CFG.POINT_LEVELS) { this.points++; this.pointsTotal++; }
       this.recalc();
       this.hp = Math.min(this.maxHp, this.hp + this.maxHp * .25);
-      if (this.isPlayer) { addPopup(`LEVEL UP!  Level ${this.level}`); emit({ t: 'levelUp' }); }
+      if (this.isPlayer) { popupFor(this, `LEVEL UP!  Level ${this.level}`); emit({ t: 'levelUp', to: this.id }); }
       else {
         while (this.points > 0) {
           const open = UPGRADES.filter((k) => this.upg[k] < MAX_UPG);
@@ -528,11 +521,11 @@ export class Tank {
     if (!this.isPlayer && !this.fixedClass) while (this.canEvolve()) this.evolve(pick(this.evolveOptions()));
   }
   upgrade(key) {
-    const cap = this.isPlayer && G.bypass ? G.bypassCap : MAX_UPG;       // admin can lift the cap
+    const cap = this.bypass ? this.bypassCap : MAX_UPG;                  // admin can lift the cap
     if (this.points > 0 && this.upg[key] < cap) {
       this.upg[key]++; this.points--;
       this.recalc();
-      if (key === 'health') this.hp += 13;
+      if (key === 'health') this.hp += 18;
       return true;
     }
     return false;
@@ -558,7 +551,7 @@ export class Tank {
           sp *= rand(.95, 1.05);
         } else a = base + rand(-c.spread, c.spread);
         bullets.push({
-          owner: this, x: mx, y: .6 * sf, z: mz, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
+          id: ++bulletSeq, owner: this, x: mx, y: .6 * sf, z: mz, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
           bh: this.bh, dpb: this.dmgPerBh, size, r: size / 2, life: c.life,
           // Gamma grows the hit radius over time. It changes area only, never bullet damage.
           gamma: c.gamma, gammaMaxR: c.gamma > 0 ? 39 : size / 2,
@@ -571,16 +564,19 @@ export class Tank {
       this.vx -= sb * recoil; this.vz -= cb * recoil;
     }
     if (this.isPlayer || nearPlayer(this.px, this.pz)) {
-      emit({ t: 'shot', x: this.px, z: this.pz, mine: this.isPlayer, heavy: c.pellets > 1, rapid: this.reload < .14 });
+      emit({ t: 'shot', x: this.px, z: this.pz, src: this.id, heavy: c.pellets > 1, rapid: this.reload < .14 });
     }
   }
 }
 
 function hurtTank(t, amt, attacker) {
   if (t.dead) return;
-  // fighting another tank starts the player's reset cooldown (hitting a tank, or being hit by one)
-  if (attacker && attacker !== t && (t.isPlayer || attacker.isPlayer)) player.combatUntil = G.t + CFG.COMBAT_TIME;
-  if (t.isPlayer && G.god) return;
+  // fighting another tank starts a human's reset cooldown (hitting a tank, or being hit by one)
+  if (attacker && attacker !== t) {
+    if (t.isPlayer) t.combatUntil = G.t + CFG.COMBAT_TIME;
+    if (attacker.isPlayer) attacker.combatUntil = G.t + CFG.COMBAT_TIME;
+  }
+  if (t.god) return;
   t.hp -= amt; t.lastHit = G.t;
   if (t.hp <= 0) killTank(t, attacker);
 }
@@ -589,11 +585,11 @@ export function killTank(t, killer) {
   if (t.dead) return;
   t.dead = true;
   t.killedBy = killer ? killer.label : 'a shape';
-  if (t.isPlayer || nearPlayer(t.px, t.pz)) emit({ t: 'tankPop', x: t.px, z: t.pz, r: t.radius, hex: t.bodyHex, mine: t.isPlayer });
+  if (t.isPlayer || nearPlayer(t.px, t.pz)) emit({ t: 'tankPop', x: t.px, z: t.pz, r: t.radius, hex: t.bodyHex, src: t.id });
   if (killer && !killer.dead) {
     killer.gainXp(25 + t.totalXp * .5);
     killer.kills++;
-    if (killer.isPlayer) addPopup(`KILL! ${t.label}`);
+    if (killer.isPlayer) popupFor(killer, `KILL! ${t.label}`);
   }
   const i = tanks.indexOf(t);
   if (i >= 0) tanks.splice(i, 1);
@@ -622,6 +618,40 @@ export function spawnPlayer(name) {
   G.slow = 99;
 }
 
+// ---- server-side players ----
+export function createHuman(name, style) {
+  const t = new Tank(0, 0, style, name, true);
+  t.dead = true;
+  t.inp = { moveX: 0, moveZ: 0, aim: null, spin: false, shooting: false };
+  humans.push(t);
+  return t;
+}
+export function spawnHuman(t) {                       // first spawn and every respawn
+  t.initStats();
+  const p = freePos(0, 0, 150, 150, 6);
+  t.px = p.x; t.pz = p.z; t.shown = true;
+  t.inp.moveX = t.inp.moveZ = 0; t.inp.shooting = false; t.inp.spin = false;
+  if (!tanks.includes(t)) tanks.push(t);
+  G.slow = 99;
+}
+export function removeHuman(t) {
+  const i = humans.indexOf(t); if (i >= 0) humans.splice(i, 1);
+  const j = tanks.indexOf(t); if (j >= 0) tanks.splice(j, 1);
+  t.dead = true;
+}
+export const NO_INPUT = { moveX: 0, moveZ: 0, aim: null, spin: false, shooting: false };
+
+// ---- world reset (the client swaps between its own offline world and a server's world) ----
+export function clearWorld() {
+  tanks.length = 0; bullets.length = 0; loaded.clear(); grid.clear(); wallCells.clear(); walls.length = 0;
+  deadShapes.length = 0; events.length = 0; humans.length = 0; G.respawns = []; G.popups = [];
+  player.dead = true;
+}
+export const exportWalls = () => walls.map((w) => [w.x, w.z, w.hw, w.hd, w.rot]);
+export function setWalls(list) { for (const w of list) addWallRect(w[0], w[1], w[2], w[3], w[4]); }
+// a client that mirrors a server only needs time to pass (popups, hit flashes); the server does the simulating
+export function clientTick(dt) { G.t += dt; G.popups = G.popups.filter((p) => p.expires > G.t); }
+
 export function initWorld() {
   genWalls();
   for (let i = 0; i < CFG.NUM_BOTS; i++) {
@@ -642,54 +672,54 @@ export function setRender(n) {
 // ---------------------------------------------------------------------------
 // Who an admin action applies to: 'self', 'bots' (every non-player tank) or a tank id. Today the other tanks are bots;
 // when multiplayer exists, other players' tanks will simply show up here too.
-function adminResolve(target) {
+function adminResolve(target, self = player) {
   if (target === 'bots') return tanks.filter((t) => !t.isPlayer && !t.dead);
-  if (!target || target === 'self') return player.dead ? [] : [player];
+  if (!target || target === 'self') return self.dead ? [] : [self];
   const t = tanks.find((x) => String(x.id) === String(target) && !x.dead);
   return t ? [t] : [];
 }
-export function adminTargets() {
-  return tanks.filter((t) => !t.isPlayer && !t.dead).map((t) => ({ id: t.id, label: t.label, level: t.level, cls: t.cls }));
+export function adminTargets(self = player) {
+  return tanks.filter((t) => t !== self && !t.dead).map((t) => ({ id: t.id, label: t.label, level: t.level, cls: t.cls, human: t.isPlayer }));
 }
-export function adminInfo(target) {
-  const list = adminResolve(target);
+export function adminInfo(target, self = player) {
+  const list = adminResolve(target, self);
   if (!list.length) return target === 'self' || !target ? 'You are not alive.' : 'Not found (it may have died).';
   if (target === 'bots') return `${list.length} bot${list.length === 1 ? '' : 's'}`;
   return `Lv ${list[0].level} · ${CLASSES[list[0].cls].name}`;
 }
-export function adminGiveXp(n, target = 'self') {
+export function adminGiveXp(n, target = 'self', self = player) {
   n = Number(n);
   if (!(n > 0)) return false;
-  const list = adminResolve(target);
+  const list = adminResolve(target, self);
   for (const t of list) t.gainXp(Math.min(n, 1e10), 'Admin');
   return list.length > 0;
 }
 // raise the target(s) by n levels (stops at the max level). Bots spend their points and evolve on their own.
-export function adminGiveLevels(n, target = 'self') {
+export function adminGiveLevels(n, target = 'self', self = player) {
   n = Math.min(1000, Math.floor(Number(n)));
   if (!(n > 0)) return false;
   let changed = 0;
-  for (const t of adminResolve(target)) {
+  for (const t of adminResolve(target, self)) {
     let need = -t.xp;
     for (let k = 0; k < n && t.level + k < CFG.MAX_LEVEL; k++) need += xpNeed(t.level + k);
     if (need > 0) { t.gainXp(need, 'Admin'); changed++; }
   }
   return changed > 0;
 }
-export function adminGivePoints(n) {
+export function adminGivePoints(n, self = player) {
   n = Math.floor(Number(n));
-  if (!(n > 0) || player.dead) return false;
-  player.points += Math.min(n, 100000); player.pointsTotal += Math.min(n, 100000);
+  if (!(n > 0) || self.dead) return false;
+  self.points += Math.min(n, 100000); self.pointsTotal += Math.min(n, 100000);
   return true;
 }
 // spawn `count` bots near the player with `xp` XP; cls = a class key, or 'random' for normal bot behaviour
-export function adminSpawnBots(count, xp, cls) {
+export function adminSpawnBots(count, xp, cls, self = player) {
   count = clamp(Math.floor(Number(count)) || 1, 1, 30);
   xp = clamp(Number(xp) || 0, 0, 1e10);
   let made = 0;
   for (let i = 0; i < count && tanks.length < CFG.MAX_BOTS; i++) {
     const a = rand(0, Math.PI * 2), d = rand(35, 80);
-    const p = freePos(player.px + Math.cos(a) * d, player.pz + Math.sin(a) * d, 8, 8, 6);
+    const p = freePos(self.px + Math.cos(a) * d, self.pz + Math.sin(a) * d, 8, 8, 6);
     const b = new Tank(p.x, p.z, pick(BOT_STYLES), pick(BOT_NAMES));
     b.admin = true;                                         // admin bots don't respawn when killed
     if (cls && cls !== 'random' && CLASSES[cls]) b.fixedClass = true;
@@ -767,26 +797,31 @@ function botThink(b, dt, out) {
 // Chunk loading: decide which shapes / tanks are close enough to be drawn
 // ---------------------------------------------------------------------------
 function refreshLoaded() {
-  const px = player.px, pz = player.pz, R = G.render, r2 = R * R, u2 = (R + 12) * (R + 12);
+  const fs = humans.length ? humans.filter((h) => !h.dead) : [player];        // who the world is simulated around
+  const R = G.render, r2 = R * R, u2 = (R + 12) * (R + 12);
   for (const s of loaded) {
-    const dx = s.x - px, dz = s.z - pz;
-    if (dx * dx + dz * dz > u2) { loaded.delete(s); s.loaded = false; }
+    let keep = false;
+    for (const f of fs) { const dx = s.x - f.px, dz = s.z - f.pz; if (dx * dx + dz * dz <= u2) { keep = true; break; } }
+    if (!keep) { loaded.delete(s); s.loaded = false; }
   }
-  const i0 = Math.floor((px - R + ARENA) / CELL), i1 = Math.floor((px + R + ARENA) / CELL);
-  const j0 = Math.floor((pz - R + ARENA) / CELL), j1 = Math.floor((pz + R + ARENA) / CELL);
-  for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-    const l = grid.get(cellKey(i, j));
-    if (!l) continue;
-    for (const s of l) {
-      if (s.loaded || s.dead) continue;
-      const dx = s.x - px, dz = s.z - pz;
-      if (dx * dx + dz * dz < r2) { loaded.add(s); s.loaded = true; }
+  for (const f of fs) {
+    const px = f.px, pz = f.pz;
+    const i0 = Math.floor((px - R + ARENA) / CELL), i1 = Math.floor((px + R + ARENA) / CELL);
+    const j0 = Math.floor((pz - R + ARENA) / CELL), j1 = Math.floor((pz + R + ARENA) / CELL);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const l = grid.get(cellKey(i, j));
+      if (!l) continue;
+      for (const s of l) {
+        if (s.loaded || s.dead) continue;
+        const dx = s.x - px, dz = s.z - pz;
+        if (dx * dx + dz * dz < r2) { loaded.add(s); s.loaded = true; }
+      }
     }
   }
   for (const t of tanks) {
-    if (t === player) continue;
-    const dx = t.px - px, dz = t.pz - pz;
-    t.shown = dx * dx + dz * dz < u2;
+    if (t === player || t.isPlayer) { t.shown = true; continue; }
+    t.shown = false;
+    for (const f of fs) { const dx = t.px - f.px, dz = t.pz - f.pz; if (dx * dx + dz * dz < u2) { t.shown = true; break; } }
   }
 }
 
@@ -848,23 +883,17 @@ function beamReach(t) {
   return len;
 }
 function railTick(t, dt) {
-  if (t.railHold && t.cool <= 0 && t.charge >= t.railCost - 1e-6) {
-    fireBeam(t);
-    t.charge = Math.max(0, t.charge - t.railCost);
-    t.cool = t.railCooldown;                                             // Charge Speed also sets how soon the next shot can go
-    t.railIdle = 0;
-  } else {
-    t.railIdle += dt;
-    if (t.railIdle >= RAIL.REGEN_DELAY) t.charge = Math.min(1, t.charge + t.railRegen * dt);   // refill once you stop shooting for a while
-  }
+  if (t.railHold && t.cool <= 0) {
+    t.charge = Math.min(1, t.charge + dt / t.chargeTime);
+    if (t.charge >= 1) { fireBeam(t); t.charge = 0; t.cool = .6; }
+  } else t.charge = Math.max(0, t.charge - 1.5 * dt / t.chargeTime);    // let go early and the charge drains
   t.railHold = false;
-  t.railReady = t.cool <= 0 && t.charge >= t.railCost - 1e-6;
-  t.beamLen = t.railReady ? beamReach(t) : 0;                           // the renderer draws the thin aiming laser with this
+  t.beamLen = t.charge > 0 ? beamReach(t) : 0;                          // the renderer draws the aiming laser with this
 }
 function fireBeam(t) {
   const c = CLASSES[t.cls], sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
   const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = beamReach(t);
-  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * t.upg.bhealth) * c.beamMult, half = RAIL.BEAM_HALF;   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
+  const dmg = t.bh * t.dmgPerBh * c.beamMult, half = .9;               // same per-hit damage as a bullet, times the beam multiplier
   // shapes: gather everything near the line, then test each against the segment (infinite pierce: no damage falloff)
   beamSeen.clear();
   for (let d = 0; d <= len + 10; d += 10) {
@@ -882,19 +911,34 @@ function fireBeam(t) {
     const rx = o.px - x0, rz = o.pz - z0, along = rx * sx + rz * cz;
     if (along < -o.radius || along > len + o.radius) continue;
     if (Math.abs(rx * cz - rz * sx) > o.radius + half) continue;
-    // melee tanks shrug the beam off; everyone else resists in proportion to their Bullet Health vs our Beam Power
-    const pen = o.melee ? c.meleeResist : Math.min(1.2, Math.max(.25, Math.pow(t.beamPower / Math.max(1, o.bh), .75)));
-    hurtTank(o, dmg * pen, t);
+    hurtTank(o, dmg * (o.melee ? c.meleeResist : 1), t);                // melee tanks shrug the beam off
     o.vx += sx * .8; o.vz += cz * .8;
-    emit({ t: 'hit', x: o.px, z: o.pz, mine: o === player });
+    emit({ t: 'hit', x: o.px, z: o.pz, src: o.id });
   }
   const kick = c.recoil * (t.isPlayer ? 1 : .35);
   t.vx -= sx * kick; t.vz -= cz * kick;
-  emit({ t: 'beam', x: x0, z: z0, aim: t.aim, len, hex: t.bulletHex, mine: t.isPlayer });
-  emit({ t: 'shot', x: t.px, z: t.pz, mine: t.isPlayer, heavy: true, rapid: false });
+  emit({ t: 'beam', x: x0, z: z0, aim: t.aim, len, hex: t.bulletHex, src: t.id });
+  emit({ t: 'shot', x: t.px, z: t.pz, src: t.id, heavy: true, rapid: false });
 }
 
 const botMove = { x: 0, z: 0 };
+
+// accelerate towards the wanted direction, stay inside the arena and slide along walls.
+// The server uses this for everybody; clients also use it to predict their own tank.
+export function stepMove(t, mx, mz, dt) {
+  const f = Math.min(1, 5 * dt);
+  t.vx += (mx * t.speed - t.vx) * f;
+  t.vz += (mz * t.speed - t.vz) * f;
+  const lim = ARENA - t.radius;
+  t.px = clamp(t.px + t.vx * dt, -lim, lim);
+  t.pz = clamp(t.pz + t.vz * dt, -lim, lim);
+  const wr = resolveCircle(t.px, t.pz, t.radius);
+  if (wr.hit) {
+    t.px = wr.x; t.pz = wr.z;
+    const vn = t.vx * wr.nx + t.vz * wr.nz;
+    if (vn < 0) { t.vx -= vn * wr.nx; t.vz -= vn * wr.nz; }
+  }
+}
 
 export function update(dt, inp) {
   G.t += dt;
@@ -913,24 +957,14 @@ export function update(dt, inp) {
     t.cool -= dt;
     let mx, mz;
     if (t.isPlayer) {
-      mx = inp.moveX; mz = inp.moveZ;
-      if (inp.spin) t.aim -= CFG.SPIN_SPEED * dt;                     // clockwise as seen from above
-      else if (inp.aim !== null && inp.aim !== undefined) t.aim = inp.aim;
-      if (inp.shooting || G.auto) t.shoot();
+      const ci = t === player ? inp : t.inp;                          // online, every player carries their own latest input
+      mx = ci.moveX; mz = ci.moveZ;
+      if (ci.spin) t.aim -= CFG.SPIN_SPEED * dt;                      // clockwise as seen from above
+      else if (ci.aim !== null && ci.aim !== undefined) t.aim = ci.aim;
+      if (ci.shooting || (t === player && G.auto)) t.shoot();
     } else { botThink(t, dt, botMove); mx = botMove.x; mz = botMove.z; }
     if (t.rail) railTick(t, dt);
-    const f = Math.min(1, 5 * dt);
-    t.vx += (mx * t.speed - t.vx) * f;
-    t.vz += (mz * t.speed - t.vz) * f;
-    const lim = ARENA - t.radius;
-    t.px = clamp(t.px + t.vx * dt, -lim, lim);
-    t.pz = clamp(t.pz + t.vz * dt, -lim, lim);
-    const wr = resolveCircle(t.px, t.pz, t.radius);                  // slide along walls
-    if (wr.hit) {
-      t.px = wr.x; t.pz = wr.z;
-      const vn = t.vx * wr.nx + t.vz * wr.nz;
-      if (vn < 0) { t.vx -= vn * wr.nx; t.vz -= vn * wr.nz; }
-    }
+    stepMove(t, mx, mz, dt);
     if (!t.isPlayer) {                                               // bots that stop making progress pick a new destination
       t.stuckT -= dt;
       if (t.stuckT <= 0) {
@@ -1044,7 +1078,7 @@ export function update(dt, inp) {
           hurtTank(t, dmg, b.owner);
           const n = Math.hypot(b.vx, b.vz) || 1;
           t.vx += (b.vx / n) * .5; t.vz += (b.vz / n) * .5;           // small nudge only
-          if (nearPlayer(t.px, t.pz)) emit({ t: 'hit', x: t.px, z: t.pz, mine: t === player });
+          if (nearPlayer(t.px, t.pz)) emit({ t: 'hit', x: t.px, z: t.pz, src: t.id });
           hit = true; break;
         }
       }

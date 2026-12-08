@@ -4,6 +4,8 @@ import * as L from './logic.js';
 import * as Snd from './audio.js';
 import * as Menu from './menu.js';
 import * as Acc from './accounts.js';
+import * as Net from './net.js';
+import { serverUrl, SERVER_URL } from './server-config.js';
 
 const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG } = L;   // UPGRADE_NAMES: see L.upgradeName for melee tanks
 const ARENA = CFG.ARENA;
@@ -111,19 +113,26 @@ function wallBox(w, h, d) {
   return g;
 }
 const EDGE = 6;
-for (const [x, z, sx, sz] of [[0, ARENA + EDGE / 2, ARENA * 2 + EDGE * 2, EDGE], [0, -ARENA - EDGE / 2, ARENA * 2 + EDGE * 2, EDGE],
-                              [ARENA + EDGE / 2, 0, EDGE, ARENA * 2 + EDGE * 2], [-ARENA - EDGE / 2, 0, EDGE, ARENA * 2 + EDGE * 2]]) {
-  const m = new THREE.Mesh(wallBox(sx, WALL_H, sz), wallMat);
-  m.position.set(x, WALL_H / 2, z);
-  scene.add(m);
+const wallGroup = new THREE.Group();
+scene.add(wallGroup);
+function buildWalls() {                           // (re)build the wall meshes from L.walls: at start, and whenever the world changes
+  for (const m of wallGroup.children) m.geometry.dispose();
+  while (wallGroup.children.length) wallGroup.remove(wallGroup.children[0]);
+  for (const [x, z, sx, sz] of [[0, ARENA + EDGE / 2, ARENA * 2 + EDGE * 2, EDGE], [0, -ARENA - EDGE / 2, ARENA * 2 + EDGE * 2, EDGE],
+                                [ARENA + EDGE / 2, 0, EDGE, ARENA * 2 + EDGE * 2], [-ARENA - EDGE / 2, 0, EDGE, ARENA * 2 + EDGE * 2]]) {
+    const m = new THREE.Mesh(wallBox(sx, WALL_H, sz), wallMat);
+    m.position.set(x, WALL_H / 2, z);
+    wallGroup.add(m);
+  }
+  L.walls.forEach((w, i) => {
+    const e = (i % 9) * .004;                     // tiny size differences stop overlapping walls from z-fighting at the corners
+    const m = new THREE.Mesh(wallBox(w.hw * 2 + e, WALL_H + e, w.hd * 2 + e), wallMat);
+    m.position.set(w.x, (WALL_H + e) / 2, w.z);
+    m.rotation.y = -w.rot;                        // simulation angle is measured x -> z, three.js rotates the other way
+    wallGroup.add(m);
+  });
 }
-L.walls.forEach((w, i) => {
-  const e = (i % 9) * .004;                       // tiny size differences stop overlapping walls from z-fighting at the corners
-  const m = new THREE.Mesh(wallBox(w.hw * 2 + e, WALL_H + e, w.hd * 2 + e), wallMat);
-  m.position.set(w.x, (WALL_H + e) / 2, w.z);
-  m.rotation.y = -w.rot;                          // simulation angle is measured x -> z, three.js rotates the other way
-  scene.add(m);
-});
+buildWalls();
 
 function applyTheme(name) {
   theme = name;
@@ -329,8 +338,8 @@ function updateFx(dt) {
       fx.mats[0].opacity = fx.mats[1].opacity = 1 - t;
     } else if (fx.kind === 'beam') {
       const k = 1 - t;
-      fx.outer.scale.set(.7 + 3.8 * k * k, .7 + 3.8 * k * k, 1);
-      fx.inner.scale.set(.25 + 1.4 * k, .25 + 1.4 * k, 1);
+      fx.outer.scale.set(.35 + 2.6 * k * k, .35 + 2.6 * k * k, 1);
+      fx.inner.scale.set(.12 + .9 * k, .12 + .9 * k, 1);
       fx.outerMat.opacity = k * .6;
       fx.innerMat.opacity = Math.min(1, k * 1.6);
     } else if (fx.kind === 'bullet') {
@@ -349,14 +358,15 @@ function handleEvents() {
   for (const e of L.events) {
     const dist = e.x === undefined ? 0 : Math.hypot(e.x - player.px, e.z - player.pz);
     const near = Math.pow(Math.max(0, 1 - dist / (G.render * .85)), 1.5);
-    const vol = e.mine ? 1 : near * .8;
+    const mine = e.src === player.id;
+    const vol = mine ? 1 : near * .8;
     switch (e.t) {
       case 'shapePop': spawnShapePop(e); Snd.shapePop(Math.min(e.k, 4), vol); break;      // (audio.js only knows the first five shape sizes)
       case 'bulletPop': spawnBulletPop(e); Snd.bulletPop(vol); break;
       case 'tankPop': spawnTankPop(e); Snd.tankPop(vol); break;
       case 'hit': Snd.hit(vol); break;
-      case 'shot': Snd.shot(e.heavy, e.rapid, e.mine ? 1 : vol * .08); break;      // other tanks' guns are very quiet
-      case 'beam': spawnBeam(e); Snd.shot(true, false, e.mine ? 1 : vol * .6); Snd.clash(e.mine ? .8 : vol * .5); break;
+      case 'shot': Snd.shot(e.heavy, e.rapid, mine ? 1 : vol * .08); break;      // other tanks' guns are very quiet
+      case 'beam': spawnBeam(e); Snd.beam(mine ? 1 : vol * .8); break;
       case 'clash': Snd.clash(vol * .6); break;
       case 'levelUp': Snd.levelUp(); break;
       case 'evolve': Snd.evolve(); break;
@@ -465,18 +475,18 @@ function syncTanks(dt) {
     v.g.scale.setScalar(t.sizeF);
     v.pivot.rotation.y = t.aim;
     if (v.orb) {
-      const ch = t.charge || 0, ready = !!t.railReady;   // orb size follows the energy bar; the laser shows while a shot is ready
+      const ch = t.charge || 0;
       v.orb.visible = ch > .03;
       if (v.orb.visible) {
-        v.orb.scale.setScalar((.25 + ch * .8) * (1 + .1 * Math.sin(performance.now() * .04 * (1 + 2 * ch))));
-        v.orb.material.opacity = (.3 + .5 * ch) * (ready ? 1 : .6);
-        v.orb.material.color.setHex(ready ? 0xffffff : 0x9ff3ff);
+        v.orb.scale.setScalar((.25 + ch) * (1 + .1 * Math.sin(performance.now() * .04 * (1 + 3 * ch))));
+        v.orb.material.opacity = .4 + .6 * ch;
+        v.orb.material.color.setHex(ch > .98 ? 0xffffff : 0x9ff3ff);
       }
-      v.laser.visible = ready && t.beamLen > 1;
+      v.laser.visible = ch > .05 && t.beamLen > 1;
       if (v.laser.visible) {                       // the group is scaled by the tank size, so undo that for the laser
-        const w = .2 / t.sizeF;
+        const w = .1 * (1 + 2 * ch) / t.sizeF;
         v.laser.scale.set(w, w, (t.beamLen - 1.5) / t.sizeF);
-        v.laser.material.opacity = .4;
+        v.laser.material.opacity = .1 + .5 * ch * ch;
       }
     }
     if (v.spikes.children.length) { v.spin += dt * 2.4; v.spikes.rotation.y = v.spin; }
@@ -751,10 +761,20 @@ function setEvoOpen(open, quiet = false) {
   if (!quiet) Snd.toggle(open);
 }
 function pickEvolution(c) {
-  if (phase === 'playing' && !player.dead && player.evolveOptions().includes(c)) { player.evolve(c); cache.delete('evoKey'); }
+  if (phase !== 'playing' || player.dead || !player.evolveOptions().includes(c)) return;
+  if (Net.state.online) Net.evolve(c);            // the server does it; its answer arrives with the next snapshot
+  else { player.evolve(c); cache.delete('evoKey'); }
+}
+// spend an upgrade point (online it is applied right away here too; the server's next snapshot corrects it if it disagrees)
+function doUpgrade(k) {
+  if (player.dead || !player.upgrade(k)) return;
+  if (Net.state.online) Net.upgrade(k);
+  Snd.upgrade();
 }
 
-function startGame(name) {
+let connecting = false, awaitSpawn = false, awaitT = 0;
+function startGame(name, mode) {
+  if (mode === 'online') return void startOnline(name);
   L.spawnPlayer(name);
   syncIdentity();
   Acc.beginRun();
@@ -765,9 +785,56 @@ function startGame(name) {
   resetTouchAim();
   Snd.spawn();
 }
+// FFA Online: connect, copy the server's world, and play in it
+async function startOnline(name) {
+  if (connecting) return;
+  connecting = true;
+  Menu.setBusy(true, 'Connecting…');
+  const wake = setTimeout(() => Menu.setBusy(true, 'Connecting… the server may be waking up'), 6000);   // free hosts sleep when idle
+  try {
+    const token = await Acc.getIdToken();                          // signed-in players prove who they are; guests just send a name
+    await Net.connect(serverUrl(), { name, token });
+  } catch (err) {
+    clearTimeout(wake);
+    const hint = !SERVER_URL && /github\.io$/.test(location.hostname) ? ' This page is on GitHub Pages: set SERVER_URL in server-config.js.' : '';
+    Menu.toast(err.message + hint);
+    Menu.setBusy(false); connecting = false;
+    return;
+  }
+  clearTimeout(wake);
+  Menu.setBusy(false); connecting = false;
+  buildWalls();
+  cache.delete('upg'); cache.delete('evoKey');
+  Acc.beginRun();
+  awaitSpawn = false;
+  phase = 'playing';
+  Menu.showMain();
+  $('menu').classList.add('hidden');
+  $('dead').classList.add('hidden');
+  cam.yaw = 0;
+  resetTouchAim();
+  Snd.spawn();
+}
+// back to the offline world (used when leaving a server or when the connection drops)
+function leaveOnline() {
+  Net.leave();
+  L.initWorld();
+  buildWalls();
+  awaitSpawn = false;
+  cache.delete('upg'); cache.delete('evoKey');
+  L.G.slow = 99;
+}
+Net.hooks.onDisconnect = (msg) => {
+  Menu.toast(msg);
+  if (phase === 'playing' || phase === 'dead') { leaveOnline(); toMenu(); }
+};
 function respawn() {
-  L.spawnPlayer(Menu.playerName());
-  syncIdentity();
+  if (Net.state.online) {
+    Net.respawn(); awaitSpawn = true; awaitT = performance.now();     // wait for the server to put us back in the world
+  } else {
+    L.spawnPlayer(Menu.playerName());
+    syncIdentity();
+  }
   Acc.beginRun();
   phase = 'playing';
   resetTouchAim();
@@ -775,6 +842,7 @@ function respawn() {
   Snd.spawn();
 }
 function toMenu() {
+  if (Net.state.online) leaveOnline();
   Menu.showMain();
   phase = 'menu';
   $('dead').classList.add('hidden');
@@ -800,7 +868,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') toggleMute();
   if (phase === 'playing' && !player.dead) {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') setShiftLock(!shiftLock);
-    else if (e.key.length === 1 && e.key >= '1' && e.key <= '6') { if (player.upgrade(UPGRADES[Number(e.key) - 1])) Snd.upgrade(); }
+    else if (e.key.length === 1 && e.key >= '1' && e.key <= '6') doUpgrade(UPGRADES[Number(e.key) - 1]);
     else if (e.key === '7' || e.key === '8' || e.key === '9') { if (evoOpen) { const o = player.evolveOptions(), i = Number(e.key) - 7; if (i < o.length) pickEvolution(o[i]); } }
     else if (e.code === 'KeyQ') setEvoOpen(!evoOpen);
     else if (e.code === 'KeyE') toggleAuto();
@@ -889,7 +957,10 @@ else fsBtn.addEventListener('click', async () => {
 
 // reset: keep your level, get every upgrade point back, return to the basic tank (only out of combat)
 $('resetBtn').addEventListener('click', () => {
-  if (phase === 'playing' && player.resetBuild()) { cache.delete('upg'); cache.delete('evoKey'); }
+  if (phase === 'playing') {
+    if (Net.state.online) { if (player.canReset()) Net.reset(); }
+    else if (player.resetBuild()) { cache.delete('upg'); cache.delete('evoKey'); }
+  }
   $('resetBtn').blur();
 });
 
@@ -906,20 +977,23 @@ const toolAdmin = $('toolAdmin');
 toolAdmin.addEventListener('click', () => { setAdminOpen(!adminOpen); toolAdmin.blur(); });
 $('adminClose').addEventListener('click', () => setAdminOpen(false));
 // the verified check lives on the player tank so the leaderboard and name tag can show it
-function syncIdentity() { player.verified = !!(Acc.state.profile && Acc.state.profile.verified); }
+function syncIdentity() { if (!Net.state.online) player.verified = !!(Acc.state.profile && Acc.state.profile.verified); }
 let lastStorm = false;
 Acc.onChange(() => {
   const panel = Acc.can('panel'), storm = Acc.can('storm');
-  G.staff = storm;
-  G.bypassCap = Acc.can('uncapped') ? 9999 : 100;            // admins can go to 100 points per stat, the owner has no limit
   const god = Acc.can('god');                                 // god mode is owner-only
+  if (!Net.state.online) {                                    // offline these flags are ours; online the server decides them
+    player.staffTanks = storm;
+    player.bypassCap = Acc.can('uncapped') ? 9999 : 100;      // admins can go to 100 points per stat, the owner has no limit
+    if (!god) player.god = false;
+  }
   $('admGodRow').classList.toggle('hidden', !god);
   $('admBypassTxt').textContent = Acc.can('uncapped') ? 'Bypass the per-stat limit' : 'Bypass the per-stat limit (up to 100)';
-  if (!god) { G.god = false; $('admGod').checked = false; }
+  if (!god) $('admGod').checked = false;
   document.body.classList.toggle('staff', panel);
   if (!panel) {                                   // signed out / not staff: close the panel and switch the cheats off
     setAdminOpen(false);
-    G.bypass = false; G.god = false;
+    if (!Net.state.online) player.bypass = player.god = false;
     $('admBypass').checked = false; $('admGod').checked = false;
     cache.delete('upg');
   }
@@ -944,8 +1018,9 @@ function refreshAdmin(force = false) {
   const now = performance.now();
   if (!force && now - admLast < 300) return;
   admLast = now;
-  const list = L.adminTargets();
-  const key = list.map((t) => t.id + ':' + t.label).join('|');
+  if (Net.state.online) Net.admin('targets');                                   // the server answers with the list of tanks
+  const list = Net.state.online ? Net.state.targets.slice() : L.adminTargets();
+  const key = list.map((t) => t.id + ':' + t.label + ':' + (t.human ? 1 : 0)).join('|');
   if (key !== admKey && (force || document.activeElement !== admTarget)) {     // don't rebuild while the list is open
     admKey = key;
     const prev = admTarget.value || 'self';
@@ -955,21 +1030,30 @@ function refreshAdmin(force = false) {
     add('bots', 'All bots');
     const seen = new Map();
     for (const t of list) seen.set(t.label, (seen.get(t.label) || 0) + 1);
-    for (const t of list.sort((a, b) => a.label.localeCompare(b.label))) add(String(t.id), seen.get(t.label) > 1 ? `${t.label} #${t.id}` : t.label);
+    for (const t of list.sort((a, b) => a.label.localeCompare(b.label))) add(String(t.id), (seen.get(t.label) > 1 ? `${t.label} #${t.id}` : t.label) + (t.human ? ' (player)' : ''));
     admTarget.value = [...admTarget.options].some((o) => o.value === prev) ? prev : 'self';
   }
-  setText('admTargetInfo', L.adminInfo(admTarget.value));
+  setText('admTargetInfo', adminInfoText(admTarget.value, list));
 }
+function adminInfoText(target, list) {
+  if (!Net.state.online) return L.adminInfo(target);
+  if (target === 'self') return player.dead ? 'You are not alive.' : `Lv ${player.level} · ${CLASSES[player.cls].name}`;
+  if (target === 'bots') { const n = list.filter((t) => !t.human).length; return `${n} bot${n === 1 ? '' : 's'}`; }
+  const t = list.find((x) => String(x.id) === target);
+  return t ? `Lv ${t.level} · ${CLASSES[t.cls].name}` : 'Not found (it may have died).';
+}
+// admin actions: online they are requests to the server (which checks your role); offline they run here
+const admDo = (op, o, local) => { if (Net.state.online) { Net.admin(op, o); return true; } return local(); };
 admTarget.addEventListener('change', () => { refreshAdmin(true); admTarget.blur(); });
 toolAdmin.addEventListener('click', () => { if (adminOpen) refreshAdmin(true); });
-$('admXpBtn').addEventListener('click', () => { if (L.adminGiveXp($('admXp').value, admTarget.value)) Snd.upgrade(); });
-$('admLvlBtn').addEventListener('click', () => { if (L.adminGiveLevels($('admLvl').value, admTarget.value)) Snd.upgrade(); });
-$('admLvlMax').addEventListener('click', () => { if (L.adminGiveLevels(1000, admTarget.value)) Snd.upgrade(); });
-$('admPtsBtn').addEventListener('click', () => { if (L.adminGivePoints($('admPts').value)) Snd.upgrade(); });
-$('admBypass').addEventListener('change', () => { G.bypass = $('admBypass').checked; cache.delete('upg'); });
-$('admGod').addEventListener('change', () => { G.god = $('admGod').checked && Acc.can('god'); });
-$('admSpawn').addEventListener('click', () => { if (L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value)) Snd.upgrade(); });
-$('admClear').addEventListener('click', () => { L.adminClearBots(); });
+$('admXpBtn').addEventListener('click', () => { if (admDo('xp', { n: $('admXp').value, target: admTarget.value }, () => L.adminGiveXp($('admXp').value, admTarget.value))) Snd.upgrade(); });
+$('admLvlBtn').addEventListener('click', () => { if (admDo('lvl', { n: $('admLvl').value, target: admTarget.value }, () => L.adminGiveLevels($('admLvl').value, admTarget.value))) Snd.upgrade(); });
+$('admLvlMax').addEventListener('click', () => { if (admDo('lvl', { n: 1000, target: admTarget.value }, () => L.adminGiveLevels(1000, admTarget.value))) Snd.upgrade(); });
+$('admPtsBtn').addEventListener('click', () => { if (admDo('pts', { n: $('admPts').value }, () => L.adminGivePoints($('admPts').value))) Snd.upgrade(); });
+$('admBypass').addEventListener('change', () => { const on = $('admBypass').checked; if (Net.state.online) Net.admin('bypass', { on }); else player.bypass = on; cache.delete('upg'); });
+$('admGod').addEventListener('change', () => { const on = $('admGod').checked && Acc.can('god'); if (Net.state.online) Net.admin('god', { on }); else player.god = on; });
+$('admSpawn').addEventListener('click', () => { if (admDo('spawn', { count: $('admBotCount').value, xp: $('admBotXp').value, cls: admSel.value }, () => L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value))) Snd.upgrade(); });
+$('admClear').addEventListener('click', () => { admDo('clear', {}, () => L.adminClearBots()); });
 for (const [inp, btn] of [['admXp', 'admXpBtn'], ['admLvl', 'admLvlBtn'], ['admPts', 'admPtsBtn'], ['admBotCount', 'admSpawn'], ['admBotXp', 'admSpawn']]) {
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(btn).click(); });
 }
@@ -1004,8 +1088,8 @@ const UPG_TIPS_MELEE = {
 // railguns: Bullet Speed = beam range, Reload = charge speed, Bullet Health = beam power
 const UPG_TIPS_RAIL = {
   bspeed: 'Beam range: how far the beam reaches.',
-  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/6) and you can fire again sooner (down to 0.5 s).',
-  bhealth: 'Beam power: punches through tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
+  reload: 'Charge speed: the beam charges faster (down to about 1.8 s).',
+  bhealth: 'Beam power: the BIG one. The beam hits much harder.',
 };
 const UPG_TIPS_KIND = { melee: UPG_TIPS_MELEE, rail: UPG_TIPS_RAIL };
 const upgList = $('upgList');
@@ -1020,7 +1104,7 @@ const upgRows = UPGRADES.map((k, i) => {
   for (let n = 0; n < MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = 'pip'; pipBox.appendChild(pe); pips.push(pe); }
   const cnt = document.createElement('span'); cnt.className = 'cnt'; pipBox.appendChild(cnt);
   b.appendChild(kb); b.appendChild(nm); b.appendChild(pipBox);
-  b.addEventListener('click', () => { if (phase === 'playing' && player.upgrade(k)) Snd.upgrade(); b.blur(); });
+  b.addEventListener('click', () => { if (phase === 'playing') doUpgrade(k); b.blur(); });
   upgList.appendChild(b);
   return { b, nm, pips, cnt, k };
 });
@@ -1112,26 +1196,25 @@ function updateHUD() {
   if (showCharge) {
     const cw = (p.charge * 100).toFixed(0) + '%';
     if (cache.get('chw') !== cw) { cache.set('chw', cw); $('chargeFill').style.width = cw; }
-    setClass('chargeWrap', 'full', !!p.railReady);
-    const tk = p.railCost.toFixed(3);                                      // divider lines show how much one shot costs
-    if (cache.get('chc') !== tk) {
-      cache.set('chc', tk);
-      const pc = p.railCost * 100;
-      $('chargeTicks').style.backgroundImage = `repeating-linear-gradient(90deg, transparent 0, transparent calc(${pc}% - 2px), rgba(0,0,0,.65) calc(${pc}% - 2px), rgba(0,0,0,.65) ${pc}%)`;
-    }
+    setClass('chargeWrap', 'full', p.charge >= .98);
   }
   if (adminOpen) refreshAdmin();
   setText('hpText', `${Math.max(0, Math.ceil(p.hp))} / ${Math.ceil(p.maxHp)}`);
 
   // leaderboard shows levels (not XP) with a thin yellow progress bar under each
-  const top = tanks.slice().sort((a, b) => b.totalXp - a.totalXp).slice(0, 6);
-  setHTML('board', top.map((t) => {
-    const f = t.level >= CFG.MAX_LEVEL ? 100 : Math.round((t.xp / t.need()) * 100);
-    return `<div class="lb${t === p ? ' me' : ''}"><div class="lbrow"><span class="nm">${esc(t.label)}${t.verified ? Menu.VERIFIED : ''}</span><span class="lv">Lv ${t.level}</span></div><div class="lbbar"><i style="width:${f}%"></i></div></div>`;
-  }).join(''));
+  let rows;
+  if (Net.state.online) {                       // the server sends the top of the whole server; the bar shows the share of the leader's score
+    const lb = Net.state.lb.slice(0, 6), best = Math.max(1, ...lb.map((r) => r[2]));
+    rows = lb.map((r) => ({ label: r[0], level: r[1], verified: !!r[3], f: Math.round(r[2] / best * 100), me: r[4] === Net.state.id }));
+  } else {
+    rows = tanks.slice().sort((a, b) => b.totalXp - a.totalXp).slice(0, 6).map((t) => ({
+      label: t.label, level: t.level, verified: t.verified, me: t === p, f: t.level >= CFG.MAX_LEVEL ? 100 : Math.round((t.xp / t.need()) * 100),
+    }));
+  }
+  setHTML('board', rows.map((t) => `<div class="lb${t.me ? ' me' : ''}"><div class="lbrow"><span class="nm">${esc(t.label)}${t.verified ? Menu.VERIFIED : ''}</span><span class="lv">Lv ${t.level}</span></div><div class="lbbar"><i style="width:${t.f}%"></i></div></div>`).join(''));
 
   // upgrades (+ a red badge on the panel when you have points to spend)
-  const cap = G.bypass ? G.bypassCap : MAX_UPG;
+  const cap = p.bypass ? p.bypassCap : MAX_UPG;
   const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + cap + '|' + p.kind;
   if (cache.get('upg') !== key) {
     cache.set('upg', key);
@@ -1269,15 +1352,30 @@ function frame(now) {
       base = touch.angle;
     } else base = shiftLock ? Math.atan2(fwd.x, fwd.z) : aimAngle();
   }
-  L.update(dt, {
+  const inp = {
     moveX: mx, moveZ: mz,
     aim: base === null ? null : base + (flip ? Math.PI : 0),
     spin: phase === 'playing' && !settingsOpen && spin,
-    shooting: phase === 'playing' && !settingsOpen && (shooting || keys.Space || touch.aim.id !== null),
-  });
+    shooting: phase === 'playing' && !settingsOpen && (shooting || keys.Space || touch.aim.id !== null || (Net.state.online && G.auto)),
+  };
+  if (Net.state.online) Net.tick(dt, inp); else L.update(dt, inp);
   handleEvents();
+  {                                                                  // railgun charge whine: the loudest charging tank near you
+    let lvl = 0, vol = 0;
+    if (phase === 'playing' || phase === 'dead') for (const t of tanks) {
+      if (!t.rail || t.charge < .02) continue;
+      const d = Math.hypot(t.px - player.px, t.pz - player.pz);
+      const v = t === player ? 1 : Math.pow(Math.max(0, 1 - d / (G.render * .85)), 1.5) * .6;
+      if (v * t.charge > vol * lvl) { lvl = t.charge; vol = v; }
+    }
+    Snd.chargeHum(lvl, vol);
+  }
 
-  if (phase === 'playing' && player.dead) {
+  if (awaitSpawn) {                                                  // online respawn: ask again until the server has put us back
+    if (!player.dead) awaitSpawn = false;
+    else if (now - awaitT > 900) { awaitT = now; Net.respawn(); }
+  }
+  if (phase === 'playing' && player.dead && !awaitSpawn) {
     phase = 'dead';
     setShiftLock(false, true);
     setEvoOpen(false, true);
@@ -1307,7 +1405,7 @@ function frame(now) {
   if (saveT > 30) { saveT = 0; if (phase === 'playing') Acc.saveProgress(runStats()); }
   if (mapT > .15) { mapT = 0; drawMap(); }
   frames++; fpsT += dt;
-  if (fpsT >= .5) { setText('fps', `${Math.round(frames / fpsT)} FPS`); frames = 0; fpsT = 0; }
+  if (fpsT >= .5) { setText('fps', `${Math.round(frames / fpsT)} FPS` + (Net.state.online ? ` · ${Math.round(Net.state.rtt)} ms · ${Net.state.players} online` : '')); frames = 0; fpsT = 0; }
 }
 
 L.G.slow = 99;

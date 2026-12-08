@@ -165,6 +165,39 @@ export function shapePop(k, vol) {
   noise(.06, .12 * vol, 2600, 1, 'highpass');
   if (k >= 3) tone('sine', f * .5, f * .25, .3, .2 * vol);       // big shapes get a deeper thump
 }
+// Railgun: a whine that climbs while the beam charges (call every frame, 0 = stop) and a big zap when it fires.
+let hum = null;
+export function chargeHum(level, vol = 1) {
+  if (!ctx) return;
+  if (level <= .02 || vol <= .02) {
+    if (hum) {
+      const h = hum; hum = null;
+      h.g.gain.setTargetAtTime(.0001, ctx.currentTime, .05);
+      setTimeout(() => { try { h.o.stop(); h.o2.stop(); } catch (e) { /* already stopped */ } }, 400);
+    }
+    return;
+  }
+  if (!hum) {
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth'; o2.type = 'sine';
+    g.gain.value = .0001;
+    o.connect(g); o2.connect(g); g.connect(sfxBus);
+    o.start(); o2.start();
+    hum = { o, o2, g };
+  }
+  const t = ctx.currentTime, f = 140 + 1100 * level * level;
+  hum.o.frequency.setTargetAtTime(f, t, .05);
+  hum.o2.frequency.setTargetAtTime(f * 2.01, t, .05);
+  hum.g.gain.setTargetAtTime((.015 + .05 * level) * vol, t, .05);
+}
+export function beam(vol) {
+  if (!ctx || vol <= .02 || !gate('beam', 80)) return;
+  noise(.35, .28 * vol, 3000, .7, 'highpass');
+  tone('sawtooth', 2600, 110, .32, .2 * vol);
+  tone('square', 1300, 90, .22, .08 * vol);
+  tone('sine', 120, 38, .55, .34 * vol);
+  tone('triangle', 3200, 3200, .5, .05 * vol, .03);
+}
 export function bulletPop(vol) {
   if (!ctx || vol <= .02 || !gate('bulletPop', 28)) return;
   tone('sine', rnd(950, 1250), 560, .05, .07 * vol);

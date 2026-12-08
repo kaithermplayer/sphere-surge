@@ -17,11 +17,11 @@ const named = (p) => esc(p.username) + (p.verified ? VERIFIED : '');
 
 // Game modes. Add an entry here (ready: true) and read selectedMode() in main.js when multiplayer / new modes exist.
 export const MODES = [
-  { id: 'ffa', name: 'Free for All', desc: 'Solo arena with bots', ready: true },
-  { id: 'online', name: 'Multiplayer', desc: 'Play with friends', ready: false },
+  { id: 'bots', name: 'Bot Server', desc: 'Solo arena with bots, plays offline', ready: true },
+  { id: 'online', name: 'FFA Online', desc: 'Free for all with other players', ready: true },
   { id: 'teams', name: 'Team Battle', desc: 'Two teams, one winner', ready: false },
 ];
-let mode = 'ffa';
+let mode = 'bots';
 export const selectedMode = () => mode;
 
 let cb = { onPlay() {}, onSettings() {}, isTouch: () => false };
@@ -44,6 +44,13 @@ export function playerName() {
 // ---------------------------------------------------------------- pop-ups
 const modals = { auth: $('authModal'), profile: $('profileModal'), how: $('howModal'), owner: $('ownerModal') };
 export const modalOpen = () => Object.values(modals).some((m) => !m.classList.contains('hidden'));
+// while connecting to a server: lock the mode list and say what is happening
+export function setBusy(on, text) {
+  for (const b of $('modes').querySelectorAll('button')) b.disabled = on || b.dataset.soon === '1';
+  $('modeBack').disabled = on;
+  $('modeTitle').textContent = on && text ? text : 'Choose a mode';
+}
+
 export function closeTopModal() {
   for (const k of ['auth', 'profile', 'how', 'owner']) if (!modals[k].classList.contains('hidden')) { closeModal(k); return true; }
   if (!$('modeView').classList.contains('hidden')) { showMain(); return true; }       // Esc goes back from the mode list
@@ -72,6 +79,7 @@ function renderModes() {
     b.type = 'button';
     b.className = 'mode' + (m.id === mode ? ' on' : '');
     b.disabled = !m.ready;
+    b.dataset.soon = m.ready ? '0' : '1';
     b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', String(m.id === mode));
     b.innerHTML = `<span class="mn">${esc(m.name)}${m.ready ? '' : '<i class="pill">soon</i>'}</span><span class="md">${esc(m.desc)}</span>`;
