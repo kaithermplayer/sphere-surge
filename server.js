@@ -24,6 +24,32 @@ const PORT = Number(process.env.PORT) || 8080;
 const BOTS = Math.max(0, Number(process.env.BOTS ?? 8));
 const MAX_PLAYERS = Math.max(1, Number(process.env.MAX_PLAYERS) || 24);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+
+// Shards and unlocked stat caps of signed-in players, kept in wallets.json next to this file (guests keep theirs only while connected).
+// On a host with a temporary disk (e.g. free Render) the file is wiped on each redeploy: set WALLET_FILE to a path on a persistent disk.
+const WALLET_FILE = process.env.WALLET_FILE || path.join(ROOT, 'wallets.json');
+const wallets = new Map();
+try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(WALLET_FILE, 'utf8')))) wallets.set(k, v); } catch (e) { /* none yet */ }
+let walletsDirty = false;
+function walletOf(uid) {
+  const w = wallets.get(uid) || {};
+  const caps = {};
+  for (const k of L.UPGRADES) caps[k] = Math.max(L.MAX_UPG, Math.min(L.ABS_MAX_UPG, Math.floor(Number(w.c && w.c[k]) || 0)));
+  return { s: Math.max(0, Math.floor(Number(w.s) || 0)), c: caps };
+}
+function syncWallet(c) {
+  if (!c.uid || !c.tank) return;
+  const t = c.tank, old = wallets.get(c.uid);
+  const same = old && old.s === t.shards && L.UPGRADES.every((k) => old.c[k] === t.caps[k]);
+  if (same) return;
+  wallets.set(c.uid, { s: t.shards, c: { ...t.caps } });
+  walletsDirty = true;
+}
+function saveWallets() {
+  if (!walletsDirty) return;
+  walletsDirty = false;
+  fs.writeFile(WALLET_FILE, JSON.stringify(Object.fromEntries(wallets)), (err) => { if (err) { walletsDirty = true; log('could not save wallets:', err.message); } });
+}
 const DT = 1 / TICK_HZ;
 const FP = fingerprint();
 const MAX_MSG = 16 * 1024;
@@ -202,6 +228,7 @@ async function hello(c, m) {
   tank.verified = !!id.verified;
   tank.staffTanks = !!perms.storm;
   tank.bypassCap = perms.uncapped ? 9999 : 100;
+  if (id.uid) { const w = walletOf(id.uid); tank.shards = w.s; tank.caps = w.c; }       // signed-in players keep their shards
   L.spawnHuman(tank);
   c.tank = tank; c.uid = id.uid; c.role = id.role; c.perms = perms; c.label = label;
   c.known = { tanks: new Set(), bullets: new Set(), shapes: new Map() };
@@ -240,6 +267,7 @@ function onMessage(c, text) {
     }
     case 'view': c.view = num(m.r, L.CFG.RENDER_MIN, L.CFG.RENDER_MAX, VIEW); break;
     case 'up': if (!t.dead && L.UPGRADES.includes(m.k)) t.upgrade(m.k); break;
+    case 'cap': if (L.UPGRADES.includes(m.k)) t.buyCap(m.k); break;                // spend shards to raise a stat's cap
     case 'evo': if (!t.dead && typeof m.c === 'string' && t.evolveOptions().includes(m.c)) t.evolve(m.c); break;
     case 'reset': if (!t.dead) t.resetBuild(); break;
     case 'respawn': if (t.dead && Date.now() - c.diedAt > 700) { L.spawnHuman(t); c.wasDead = false; } break;
@@ -262,7 +290,7 @@ function adminOp(c, m) {
     case 'pts': L.adminGivePoints(m.n, t); break;
     case 'bypass': t.bypass = !!m.on; break;
     case 'god': if (c.perms.god) t.god = !!m.on; break;
-    case 'spawn': L.adminSpawnBots(m.count, m.xp, String(m.cls || 'random'), t); break;
+    case 'spawn': L.adminSpawnBots(m.count, m.xp, String(m.cls || 'random'), t, m.stats); break;
     case 'clear': L.adminClearBots(); break;
     default: return;
   }
@@ -272,6 +300,7 @@ function adminOp(c, m) {
 function drop(c) {
   conns.delete(c);
   if (c.tank) {
+    syncWallet(c); saveWallets();
     players.delete(c);
     L.removeHuman(c.tank);
     log(`- ${c.label}  players: ${players.size}`);
@@ -328,6 +357,7 @@ function snapshot(c) {
     me: {
       hp: Math.round(me.hp), lv: me.level, xp: Math.round(me.xp), tx: Math.round(me.totalXp), pt: me.points, pp: me.pointsTotal,
       up: L.UPGRADES.map((k) => me.upg[k]), cls: CLS_INDEX[me.cls], kl: me.kills, cb: r1(me.combatLeft()),
+      sd: me.shards, cp: L.UPGRADES.map((k) => me.caps[k]),
       d: me.dead ? 1 : 0, kb: me.killedBy, by: me.bypass ? 1 : 0, cap: me.bypassCap, god: me.god ? 1 : 0, st: me.staffTanks ? 1 : 0,
     },
     tk, bl,
@@ -383,6 +413,8 @@ setInterval(() => {
   if (acc > DT * 4) acc = 0;                              // we fell far behind: skip ahead instead of spiralling
 }, 8);
 
+setInterval(() => { for (const c of players) syncWallet(c); saveWallets(); }, 10000);      // keep wallets.json up to date
+
 setInterval(() => {                                       // drop connections that went silent
   const now = Date.now();
   for (const c of conns) if (c.tank ? now - c.seen > 45000 : now - c.born > 20000) c.close(1001, 'timeout');
@@ -425,4 +457,4 @@ server.on('upgrade', (req, sock) => {
 });
 
 server.listen(PORT, () => log(`Sphere Siege server on port ${PORT}  (bots ${BOTS}, max players ${MAX_PLAYERS})`));
-process.on('SIGTERM', () => { log('shutting down'); for (const c of conns) c.close(1001, 'restart'); server.close(); setTimeout(() => process.exit(0), 300); });
+process.on('SIGTERM', () => { log('shutting down'); for (const c of players) syncWallet(c); try { fs.writeFileSync(WALLET_FILE, JSON.stringify(Object.fromEntries(wallets))); } catch (e) { /* ignore */ } for (const c of conns) c.close(1001, 'restart'); server.close(); setTimeout(() => process.exit(0), 300); });

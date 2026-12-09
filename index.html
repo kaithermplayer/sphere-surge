@@ -141,6 +141,12 @@
   .pip { width: 7px; height: 14px; border-radius: 3px; background: rgba(255,255,255,.14); }
   .pip.on { background: var(--green); }
   .cnt { margin-left: 4px; font-size: 12px; font-weight: 700; color: var(--gold); }
+  .pip.x { width: 4px; background: rgba(255,226,122,.18); }          /* levels 13-19 (unlocked with shards) */
+  .pip.x.on { background: var(--gold); }
+  #shardBox { margin-top: 8px; }
+  #shardHead { cursor: pointer; font-size: 14px; font-weight: 700; margin: 0 4px; color: var(--gold); }
+  #upgBox #capList button { grid-template-columns: 1fr auto; }
+  #capList .cost { color: var(--gold); font-size: 13px; }
 
   #combat { left: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 14px; font-weight: 600; color: var(--green); }
   #combat svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -527,6 +533,17 @@
           <input type="number" id="admBotXp" min="0" step="any" value="50000" aria-label="XP each bot has">
         </div>
         <select id="admBotClass" aria-label="Bot tank"></select>
+        <label>Bot upgrades (leave all blank = random)</label>
+        <div class="adm-grid">
+          <input type="number" id="admBu0" min="0" step="1" placeholder="Health" aria-label="Bot Health upgrades">
+          <input type="number" id="admBu1" min="0" step="1" placeholder="Damage" aria-label="Bot Damage upgrades">
+          <input type="number" id="admBu2" min="0" step="1" placeholder="Bullet Spd" aria-label="Bot Bullet Speed upgrades">
+        </div>
+        <div class="adm-grid">
+          <input type="number" id="admBu3" min="0" step="1" placeholder="Reload" aria-label="Bot Reload upgrades">
+          <input type="number" id="admBu4" min="0" step="1" placeholder="Move" aria-label="Bot Move Speed upgrades">
+          <input type="number" id="admBu5" min="0" step="1" placeholder="Bullet HP" aria-label="Bot Bullet Health upgrades">
+        </div>
         <div class="adm-row">
           <button type="button" class="adm-btn" id="admSpawn">Spawn</button>
           <button type="button" class="adm-btn danger" id="admClear">Remove spawned</button>
@@ -542,6 +559,7 @@
     <span class="badge hidden" id="upgBadge">0</span>
     <div id="upgHead">Upgrade points: 0</div>
     <div id="upgList"></div>
+    <details id="shardBox"><summary id="shardHead">Shards: 0</summary><div id="capList"></div></details>
   </div>
   <div id="combat" class="panel">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4L17 17M14 20L20 14M17 17L21 21M20 4L7 17M4 14L10 20M7 17L3 21"/></svg>

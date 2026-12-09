@@ -7,7 +7,26 @@ import * as Acc from './accounts.js';
 import * as Net from './net.js';
 import { serverUrl, SERVER_URL } from './server-config.js';
 
-const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG } = L;   // UPGRADE_NAMES: see L.upgradeName for melee tanks
+const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG, ABS_MAX_UPG } = L;
+
+// ---- shards (offline wallet: kept in this browser; online the server keeps it for your account) ----
+const WALLET_KEY = 'sphereWallet1';
+let lastWallet = '';
+try {
+  const w = JSON.parse(localStorage.getItem(WALLET_KEY) || 'null');
+  if (w) {
+    player.shards = Math.max(0, Math.floor(Number(w.s)) || 0);
+    for (const k of UPGRADES) player.caps[k] = Math.max(MAX_UPG, Math.min(ABS_MAX_UPG, Math.floor(Number(w.c && w.c[k])) || MAX_UPG));
+    lastWallet = JSON.stringify({ s: player.shards, c: player.caps });
+  }
+} catch (e) { /* no saved wallet */ }
+function saveWallet() {
+  if (Net.state.online) return;
+  const s = JSON.stringify({ s: player.shards, c: player.caps });
+  if (s === lastWallet) return;
+  lastWallet = s;
+  try { localStorage.setItem(WALLET_KEY, s); } catch (e) { /* storage blocked */ }
+}   // UPGRADE_NAMES: see L.upgradeName for melee tanks
 const ARENA = CFG.ARENA;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -1058,9 +1077,13 @@ $('admLvlMax').addEventListener('click', () => { if (admDo('lvl', { n: 1000, tar
 $('admPtsBtn').addEventListener('click', () => { if (admDo('pts', { n: $('admPts').value }, () => L.adminGivePoints($('admPts').value))) Snd.upgrade(); });
 $('admBypass').addEventListener('change', () => { const on = $('admBypass').checked; if (Net.state.online) Net.admin('bypass', { on }); else player.bypass = on; cache.delete('upg'); });
 $('admGod').addEventListener('change', () => { const on = $('admGod').checked && Acc.can('god'); if (Net.state.online) Net.admin('god', { on }); else player.god = on; });
-$('admSpawn').addEventListener('click', () => { if (admDo('spawn', { count: $('admBotCount').value, xp: $('admBotXp').value, cls: admSel.value }, () => L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value))) Snd.upgrade(); });
+const botStats = () => Object.fromEntries(L.UPGRADES.map((k, i) => [k, $('admBu' + i).value]));      // '' = not set
+$('admSpawn').addEventListener('click', () => {
+  const stats = botStats();
+  if (admDo('spawn', { count: $('admBotCount').value, xp: $('admBotXp').value, cls: admSel.value, stats }, () => L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value, undefined, stats))) Snd.upgrade();
+});
 $('admClear').addEventListener('click', () => { admDo('clear', {}, () => L.adminClearBots()); });
-for (const [inp, btn] of [['admXp', 'admXpBtn'], ['admLvl', 'admLvlBtn'], ['admPts', 'admPtsBtn'], ['admBotCount', 'admSpawn'], ['admBotXp', 'admSpawn']]) {
+for (const [inp, btn] of [['admXp', 'admXpBtn'], ['admLvl', 'admLvlBtn'], ['admPts', 'admPtsBtn'], ['admBotCount', 'admSpawn'], ['admBotXp', 'admSpawn'], ...[0, 1, 2, 3, 4, 5].map((i) => ['admBu' + i, 'admSpawn'])]) {
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(btn).click(); });
 }
 
@@ -1107,12 +1130,25 @@ const upgRows = UPGRADES.map((k, i) => {
   const nm = document.createElement('span'); nm.textContent = UPGRADE_NAMES[i];   // renamed per tank in updateHUD
   const pipBox = document.createElement('span'); pipBox.className = 'pips';
   const pips = [];
-  for (let n = 0; n < MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = 'pip'; pipBox.appendChild(pe); pips.push(pe); }
+  for (let n = 0; n < ABS_MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = n >= MAX_UPG ? 'pip x' : 'pip'; pipBox.appendChild(pe); pips.push(pe); }
   const cnt = document.createElement('span'); cnt.className = 'cnt'; pipBox.appendChild(cnt);
   b.appendChild(kb); b.appendChild(nm); b.appendChild(pipBox);
   b.addEventListener('click', () => { if (phase === 'playing') doUpgrade(k); b.blur(); });
   upgList.appendChild(b);
   return { b, nm, pips, cnt, k };
+});
+
+// ---- shard shop: raise one stat's cap by 1 (12 -> 19) ----
+const capRows = UPGRADES.map((k) => {
+  const b = document.createElement('button'); b.type = 'button';
+  const a = document.createElement('span'), c = document.createElement('span'); c.className = 'cost';
+  b.appendChild(a); b.appendChild(c);
+  b.addEventListener('click', () => {
+    if (phase === 'playing') { if (Net.state.online) Net.buyCap(k); else if (player.buyCap(k)) Snd.upgrade(); }
+    b.blur();
+  });
+  $('capList').appendChild(b);
+  return { b, a, c, k };
 });
 
 // ---- tank pictures for the evolve cards: a top-down drawing built from the class data ----
@@ -1226,10 +1262,12 @@ function updateHUD() {
   setHTML('board', rows.map((t) => `<div class="lb${t.me ? ' me' : ''}"><div class="lbrow"><span class="nm">${esc(t.label)}${t.verified ? Menu.VERIFIED : ''}</span><span class="lv">Lv ${t.level}</span></div><div class="lbbar"><i style="width:${t.f}%"></i></div></div>`).join(''));
 
   // upgrades (+ a red badge on the panel when you have points to spend)
-  const cap = p.bypass ? p.bypassCap : MAX_UPG;
-  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + cap + '|' + p.kind;
+  const capOf = (k) => (p.bypass ? p.bypassCap : p.caps[k]);
+  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + (p.bypass ? p.bypassCap : 0) + '|' + UPGRADES.map((k) => p.caps[k]).join(',') + '|' + p.shards + '|' + p.kind;
   if (cache.get('upg') !== key) {
     cache.set('upg', key);
+    saveWallet();
+    setText('shardHead', `Shards: ${p.shards}`);
     setText('upgHead', `Upgrade points: ${p.points}`);
     $('upgBox').classList.toggle('idle', p.points === 0);
     setText('upgBadge', p.points > 99 ? '99+' : String(p.points));
@@ -1240,9 +1278,15 @@ function updateHUD() {
       const r = upgRows[i], v = p.upg[k];
       r.nm.textContent = L.upgradeName(i, p.kind);
       r.b.title = (UPG_TIPS_KIND[p.kind] && UPG_TIPS_KIND[p.kind][k]) || UPG_TIPS[k];
+      const cap = capOf(k);
       r.b.disabled = p.points === 0 || v >= cap;
-      r.pips.forEach((el, n) => el.classList.toggle('on', n < v));
+      r.pips.forEach((el, n) => { el.classList.toggle('on', n < v); el.style.display = n >= MAX_UPG && n >= Math.max(cap, v) ? 'none' : ''; });   // pips past 12 show once unlocked
       r.cnt.textContent = v > MAX_UPG ? String(v) : '';
+      const cr = capRows[i], cost = L.capCost(p.caps[k]);
+      cr.b.style.display = p.bypass || !cost ? 'none' : '';
+      cr.a.textContent = `${L.upgradeName(i, p.kind)}: cap ${p.caps[k]} \u2192 ${p.caps[k] + 1}`;
+      cr.c.textContent = `${cost} shards`;
+      cr.b.disabled = p.shards < cost;
     });
   }
 

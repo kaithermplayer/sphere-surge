@@ -31,7 +31,18 @@ export const UPGRADE_NAMES_KIND = {
   rail: ['Health', 'Damage', 'Beam Range', 'Charge Speed', 'Move Speed', 'Beam Power'],
 };
 export const upgradeName = (i, kind) => (UPGRADE_NAMES_KIND[kind] || UPGRADE_NAMES)[i];
-export const MAX_UPG = 12;
+export const MAX_UPG = 12;          // every stat can be upgraded this far for free
+export const ABS_MAX_UPG = 19;      // with shards, each stat's cap can be raised one level at a time up to this
+// ---- GLOBAL stat tuning (change these to rebalance every tank at once) ----
+export const STAT_GAIN = .85;       // global nerf: every upgrade level gives this share of what it used to
+export const SOFT_SLOPE = .15;      // levels above MAX_UPG only count this much (so 13-19 are worth very little next to 1-12)
+// What an upgrade level is worth in the stat formulas. 1..12 count fully; each level past 12 adds only SOFT_SLOPE of one.
+export const statEff = (n) => (n <= MAX_UPG ? n : MAX_UPG + (n - MAX_UPG) * SOFT_SLOPE) * STAT_GAIN;
+// ---- shards: the currency that raises a stat's cap ----
+export const CAP_COSTS = [20, 35, 60, 100, 160, 250, 400];     // shards to raise a stat's cap 12->13, 13->14, ... 18->19
+export const capCost = (cap) => (cap >= MAX_UPG && cap < ABS_MAX_UPG ? CAP_COSTS[cap - MAX_UPG] : 0);
+export const shardsForTank = (victimLevel) => Math.max(1, Math.round(victimLevel / 6));          // killing a tank
+export const shardsForShape = (k) => (k >= 3 ? k - 2 : 0);                                       // only the big shapes drop any
 // Railgun energy bar tuning (Charge Speed reads as upg.reload, Beam Power as upg.bhealth)
 export const RAIL = {
   COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
@@ -411,7 +422,10 @@ function hurtShape(s, amt, attacker) {
     s.dead = true;
     deadShapes.push(s);
     if (nearPlayer(s.x, s.z)) emit({ t: 'shapePop', k: s.k, x: s.x, z: s.z, rot: s.rot });
-    if (attacker && !attacker.dead) attacker.gainXp(s.xpVal, s.kind[0].toUpperCase() + s.kind.slice(1));
+    if (attacker && !attacker.dead) {
+      attacker.gainXp(s.xpVal, s.kind[0].toUpperCase() + s.kind.slice(1));
+      if (attacker.isPlayer) attacker.shards += shardsForShape(s.k);
+    }
   }
 }
 function fixShapeAgainstWalls(s) {
@@ -443,6 +457,8 @@ export class Tank {
     this.combatUntil = -1;
     // per-tank permissions (set by main.js in single player, by the server online)
     this.god = false; this.bypass = false; this.bypassCap = 100; this.staffTanks = false; this.verified = false;
+    this.shards = 0;                                   // currency: kept through death and resets
+    this.caps = { health: MAX_UPG, damage: MAX_UPG, bspeed: MAX_UPG, reload: MAX_UPG, move: MAX_UPG, bhealth: MAX_UPG };   // per-stat upgrade cap (raised with shards)
     this.inp = null;                                   // server: this player's latest input
     this.initStats();
   }
@@ -456,7 +472,8 @@ export class Tank {
     this.hp = this.maxHp;
   }
   recalc() {
-    const u = this.upg, c = CLASSES[this.cls], lv = this.level;
+    const ru = this.upg, c = CLASSES[this.cls], lv = this.level;
+    const u = { health: statEff(ru.health), damage: statEff(ru.damage), bspeed: statEff(ru.bspeed), reload: statEff(ru.reload), move: statEff(ru.move), bhealth: statEff(ru.bhealth) };   // global nerf + slow scaling past 12
     this.sizeF = (1 + 1.2 * (1 - Math.exp(-(lv - 1) / 70))) * c.size;      // grows, then levels off
     this.radius = 1.15 * this.sizeF;
     this.maxHp = (60 + 18 * u.health + 6 * (lv - 1)) * c.hp;
@@ -529,6 +546,7 @@ export class Tank {
       this.recalc();
       this.hp = Math.min(this.maxHp, this.hp + this.maxHp * .25);
       if (this.isPlayer) { popupFor(this, `LEVEL UP!  Level ${this.level}`); emit({ t: 'levelUp', to: this.id }); }
+      else if (this.fixedStats) this.points = 0;                       // admin-built bot: its upgrades are exactly what the panel asked for
       else {
         while (this.points > 0) {
           const open = UPGRADES.filter((k) => this.upg[k] < MAX_UPG);
@@ -540,7 +558,7 @@ export class Tank {
     if (!this.isPlayer && !this.fixedClass) while (this.canEvolve()) this.evolve(pick(this.evolveOptions()));
   }
   upgrade(key) {
-    const cap = this.bypass ? this.bypassCap : MAX_UPG;                  // admin can lift the cap
+    const cap = this.bypass ? this.bypassCap : this.caps[key];            // admin can lift the cap; everyone else needs shards to go past 12
     if (this.points > 0 && this.upg[key] < cap) {
       this.upg[key]++; this.points--;
       this.recalc();
@@ -548,6 +566,14 @@ export class Tank {
       return true;
     }
     return false;
+  }
+  // spend shards to raise one stat's cap by 1 (12 -> 19)
+  buyCap(key) {
+    if (this.dead || !(key in this.caps)) return false;
+    const cost = capCost(this.caps[key]);
+    if (!cost || this.shards < cost) return false;
+    this.shards -= cost; this.caps[key]++;
+    return true;
   }
   shoot() {
     if (CLASSES[this.cls].rail) { if (!this.dead && this.cool <= 0) this.railHold = true; return; }   // railgun: holding fire charges (railTick)
@@ -608,7 +634,7 @@ export function killTank(t, killer) {
   if (killer && !killer.dead) {
     killer.gainXp(25 + t.totalXp * .5);
     killer.kills++;
-    if (killer.isPlayer) popupFor(killer, `KILL! ${t.label}`);
+    if (killer.isPlayer) { const sh = shardsForTank(t.level); killer.shards += sh; popupFor(killer, `KILL! ${t.label}  +${sh} shard${sh === 1 ? '' : 's'}`); }
   }
   const i = tanks.indexOf(t);
   if (i >= 0) tanks.splice(i, 1);
@@ -732,9 +758,20 @@ export function adminGivePoints(n, self = player) {
   return true;
 }
 // spawn `count` bots near the player with `xp` XP; cls = a class key, or 'random' for normal bot behaviour
-export function adminSpawnBots(count, xp, cls, self = player) {
+// stats (optional): { health, damage, bspeed, reload, move, bhealth }. Fill in any of them and the bot gets exactly those upgrade
+// levels (blank ones count as 0) instead of spending its points at random. Capped at MAX_UPG, or at the admin's bypass cap.
+export function adminSpawnBots(count, xp, cls, self = player, stats = null) {
   count = clamp(Math.floor(Number(count)) || 1, 1, 30);
   xp = clamp(Number(xp) || 0, 0, 1e10);
+  const cap = self.bypass ? self.bypassCap : MAX_UPG;
+  let want = null;
+  if (stats && typeof stats === 'object') {
+    for (const k of UPGRADES) {
+      const raw = stats[k], v = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+      if (Number.isFinite(v)) { want = want || {}; want[k] = clamp(Math.floor(v), 0, cap); }
+    }
+    if (want) for (const k of UPGRADES) if (want[k] === undefined) want[k] = 0;
+  }
   let made = 0;
   for (let i = 0; i < count && tanks.length < CFG.MAX_BOTS; i++) {
     const a = rand(0, Math.PI * 2), d = rand(35, 80);
@@ -744,6 +781,7 @@ export function adminSpawnBots(count, xp, cls, self = player) {
     if (cls && cls !== 'random' && CLASSES[cls]) b.fixedClass = true;
     b.gainXp(xp);
     if (b.fixedClass) { b.cls = cls; b.clsVer++; b.recalc(); b.hp = b.maxHp; }
+    if (want) { b.fixedStats = true; b.upg = { ...want }; b.points = 0; b.recalc(); b.hp = b.maxHp; }
     tanks.push(b);
     made++;
   }
@@ -918,7 +956,7 @@ function railTick(t, dt) {
 function fireBeam(t) {
   const c = CLASSES[t.cls], sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
   const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = beamReach(t);
-  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * t.upg.bhealth) * c.beamMult, half = RAIL.BEAM_HALF;   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
+  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * statEff(t.upg.bhealth)) * c.beamMult, half = RAIL.BEAM_HALF;   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
   // shapes: gather everything near the line, then test each against the segment (infinite pierce: no damage falloff)
   beamSeen.clear();
   for (let d = 0; d <= len + 10; d += 10) {

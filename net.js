@@ -22,7 +22,7 @@ export const state = {
 };
 export const hooks = { onDisconnect: null };
 
-let ws = null, soloId = null, savedRender = null;
+let ws = null, soloId = null, savedRender = null, soloWallet = null;
 let myKey = '', srv = null, lastSend = 0, lastShoot = false, pingT = 0, lastView = 0, lastIn = null;
 const remote = new Map();        // tank id -> mirror Tank
 const bmap = new Map();          // bullet id -> bullet
@@ -107,6 +107,7 @@ export function connect(url, { name, token }) {
 
 function enter(m) {
   soloId = player.id; savedRender = G.render;
+  soloWallet = { shards: player.shards, caps: { ...player.caps } };       // your offline shards come back when you leave
   L.clearWorld();
   L.setWalls(m.walls);
   for (const mp of [remote, bmap, bstatic, smap]) mp.clear();
@@ -127,6 +128,7 @@ export function leave() {
     if (soloId !== null) player.id = soloId;
     if (savedRender !== null) G.render = savedRender;
     player.god = player.bypass = player.staffTanks = false;
+    if (soloWallet) { player.shards = soloWallet.shards; player.caps = soloWallet.caps; soloWallet = null; }
   }
 }
 
@@ -153,6 +155,7 @@ function applySnapshot(m) {
   UPGRADES.forEach((k, i) => { player.upg[k] = me.up[i]; });
   if (key !== myKey) { myKey = key; player.recalc(); }
   player.hp = me.hp; player.kills = me.kl; player.combatUntil = G.t + me.cb;
+  player.shards = me.sd || 0; UPGRADES.forEach((k, i) => { player.caps[k] = me.cp[i]; });
   player.bypass = !!me.by; player.bypassCap = me.cap; player.god = !!me.god; player.staffTanks = !!me.st;
   const wasDead = player.dead;
   player.dead = !!me.d; player.killedBy = me.kb || '';
@@ -286,6 +289,7 @@ export function tick(dt, inp) {
 // ---- things you ask the server to do ----
 export const upgrade = (k) => send({ t: 'up', k });
 export const evolve = (c) => send({ t: 'evo', c });
+export const buyCap = (k) => send({ t: 'cap', k });
 export const reset = () => send({ t: 'reset' });
 export const respawn = () => send({ t: 'respawn' });
 export const admin = (op, o = {}) => send({ t: 'admin', op, ...o });
