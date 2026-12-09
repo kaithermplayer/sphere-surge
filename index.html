@@ -141,6 +141,11 @@
   .pip { width: 7px; height: 14px; border-radius: 3px; background: rgba(255,255,255,.14); }
   .pip.on { background: var(--green); }
   .cnt { margin-left: 4px; font-size: 12px; font-weight: 700; color: var(--gold); }
+  .board-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+  .board-list li { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,.06); font-weight: 600; }
+  .board-list li.me { outline: 2px solid var(--gold); }
+  .board-list li i { font-style: normal; opacity: .7; }
+  .board-list li b { color: var(--gold); }
   .pip.x { width: 4px; background: rgba(255,226,122,.18); }          /* levels 13-19 (unlocked with shards) */
   .pip.x.on { background: var(--gold); }
   #shardBox { margin-top: 8px; }
@@ -533,7 +538,7 @@
           <input type="number" id="admBotXp" min="0" step="any" value="50000" aria-label="XP each bot has">
         </div>
         <select id="admBotClass" aria-label="Bot tank"></select>
-        <label>Bot upgrades (leave all blank = random)</label>
+        <label>Bot upgrades (blank = random; max 12, or your bypass limit if Bypass is on)</label>
         <div class="adm-grid">
           <input type="number" id="admBu0" min="0" step="1" placeholder="Health" aria-label="Bot Health upgrades">
           <input type="number" id="admBu1" min="0" step="1" placeholder="Damage" aria-label="Bot Damage upgrades">
@@ -639,6 +644,7 @@
       <div class="lobby-nav">
         <button type="button" class="navbtn" id="navHow">How to play</button>
         <button type="button" class="navbtn" id="navStats">My stats</button>
+        <button type="button" class="navbtn" id="navBoard">Leaderboard</button>
         <button type="button" class="navbtn" disabled>Crates<i class="pill">soon</i></button>
         <button type="button" class="navbtn" disabled>Skins<i class="pill">soon</i></button>
         <button type="button" class="navbtn" id="navSettings">Settings</button>
@@ -767,6 +773,19 @@
     <div class="row-btns">
       <button type="button" class="btn alt" data-close="profile">Close</button>
       <button type="button" class="btn danger" id="profLogout">Log out</button>
+    </div>
+  </div>
+</div>
+
+<div id="boardModal" class="overlay modal hidden" role="dialog" aria-modal="true" aria-labelledby="boardTitle">
+  <div class="card panel">
+    <h2 id="boardTitle">Leaderboard</h2>
+    <p class="small-note">Highest level reached in FFA Online. Bot Server and runs that used the admin panel do not count.</p>
+    <ol id="boardList" class="board-list"></ol>
+    <p class="small-note" id="boardMsg"></p>
+    <div class="row-btns">
+      <button type="button" class="btn alt" data-close="board">Close</button>
+      <button type="button" class="btn alt" id="boardRefresh">Refresh</button>
     </div>
   </div>
 </div>

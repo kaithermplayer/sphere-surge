@@ -11,7 +11,8 @@ export const USERNAME_RE = /^[A-Za-z0-9_]{3,14}$/;
 //   user: Firebase user | null                    profile: { username, bestScore, bestLevel, totalKills, gamesPlayed } | null
 //   profile.verified: has the blue check
 //   needsUsername: signed in but has no profile yet (e.g. sign-up was interrupted)
-export const state = { ready: false, enabled: false, user: null, profile: null, needsUsername: false, staff: null };   // staff: null | { role }
+export const state = { ready: false, enabled: false, user: null, profile: null, needsUsername: false, staff: null,
+  wallet: null, walletLoaded: false, walletOk: false, boardBest: 0 };   // wallet: { s: shards, c: caps } from Firestore (null = this account has none yet)   // staff: null | { role }
 
 const listeners = new Set();
 const emit = () => { for (const f of listeners) { try { f(state); } catch (e) { console.error(e); } } };
@@ -42,6 +43,7 @@ export async function init() {
 async function onAuth(user) {
   if (signingUp) return;                              // signUp() sets the state itself once the username is claimed
   state.user = user; state.profile = null; state.needsUsername = false; state.staff = null; state.ready = true;
+  state.wallet = null; state.walletLoaded = false; state.walletOk = false; state.boardBest = 0;
   emit();
   if (user) await loadProfile(user, 0);
 }
@@ -53,7 +55,7 @@ async function loadProfile(user, tries) {
     if (!state.user || state.user.uid !== user.uid) return;       // signed out / switched meanwhile
     if (snap.exists()) state.profile = normalize(snap.data()); else state.needsUsername = true;
     emit();
-    if (state.profile) await loadStaff(user);
+    if (state.profile) { await loadStaff(user); loadWallet(user); loadBoardBest(user); }
   } catch (err) {
     if (tries < 5 && state.user && state.user.uid === user.uid) setTimeout(() => loadProfile(user, tries + 1), 3000);
   }
@@ -72,6 +74,56 @@ async function loadStaff(user) {
     state.staff = snap.exists() ? { role: String(snap.data().role || '').trim().toLowerCase() } : null;
   } catch (err) { state.staff = null; }
   emit();
+}
+
+// ---- wallet: shards + unlocked stat caps, one per account, shared by Bot Server and FFA Online ----
+// Firestore collection "wallets", document ID = the player's uid (only that player may read or write it; see firestore-rules-additions.txt).
+async function loadWallet(user) {
+  const { doc, getDoc } = fb.fsM;
+  let w = null, ok = false;
+  try {
+    const snap = await getDoc(doc(fb.db, 'wallets', user.uid));
+    ok = true;
+    if (snap.exists()) w = { s: num(snap.data().shards), c: snap.data().caps || {} };
+  } catch (err) { console.warn('Could not load the shard wallet (are the Firestore rules published?):', err); }
+  if (!state.user || state.user.uid !== user.uid) return;
+  state.wallet = w; state.walletOk = ok; state.walletLoaded = true;
+  emit();
+}
+let walletChain = Promise.resolve();
+export function saveWallet(w) {                          // w = { s, c }
+  if (!fb || !state.user || !state.walletOk) return;
+  const { doc, setDoc, serverTimestamp } = fb.fsM, uid = state.user.uid;
+  walletChain = walletChain.then(() => setDoc(doc(fb.db, 'wallets', uid), { shards: w.s, caps: w.c, updatedAt: serverTimestamp() })).catch((e) => console.warn('Could not save shards:', e));
+}
+
+// ---- global leaderboard: highest level reached in FFA Online (never from Bot Server, never after using the admin panel) ----
+// Firestore collection "leaderboard", document ID = username in lowercase.
+async function loadBoardBest(user) {
+  const { doc, getDoc } = fb.fsM;
+  try {
+    const snap = await getDoc(doc(fb.db, 'leaderboard', state.profile.username.toLowerCase()));
+    if (state.user && state.user.uid === user.uid) state.boardBest = snap.exists() ? num(snap.data().level) : 0;
+  } catch (err) { /* leaderboard rules not published yet */ }
+}
+export async function reportLevel(level) {
+  if (!fb || !state.user || !state.profile || !(level > state.boardBest)) return;
+  const prev = state.boardBest;
+  state.boardBest = level;
+  const { doc, setDoc, serverTimestamp } = fb.fsM;
+  try {
+    // rank sorts by level, and for the same level whoever got there first stays on top
+    await setDoc(doc(fb.db, 'leaderboard', state.profile.username.toLowerCase()), {
+      username: state.profile.username, uid: state.user.uid, level, rank: level * 2e9 + (2e9 - Math.floor(Date.now() / 1000)),
+      verified: state.profile.verified === true, updatedAt: serverTimestamp(),
+    });
+  } catch (err) { state.boardBest = prev; console.warn('Could not update the leaderboard:', err); }
+}
+export async function fetchBoard() {
+  need();
+  const { collection, getDocs, query, orderBy, limit } = fb.fsM;
+  const snap = await getDocs(query(collection(fb.db, 'leaderboard'), orderBy('rank', 'desc'), limit(10)));
+  return snap.docs.map((d) => ({ username: String(d.data().username || d.id), level: num(d.data().level), verified: d.data().verified === true }));
 }
 
 // Reserve the username and create the profile in one transaction, so two people can never get the same name.

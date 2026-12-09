@@ -18,11 +18,11 @@ const DEFAULT_STYLE = { body: [0, 0, .7], cap: [0, 0, .5] };
 
 export const state = {
   online: false, ready: false, id: 0, rtt: 0, view: 150, role: '', perms: {},
-  lb: [], players: 0, targets: [], error: '',
+  lb: [], players: 0, targets: [], error: '', clean: true,     // clean: false once this run has used the admin panel (it no longer counts for the global leaderboard)
 };
 export const hooks = { onDisconnect: null };
 
-let ws = null, soloId = null, savedRender = null, soloWallet = null;
+let ws = null, soloId = null, savedRender = null;
 let myKey = '', srv = null, lastSend = 0, lastShoot = false, pingT = 0, lastView = 0, lastIn = null;
 const remote = new Map();        // tank id -> mirror Tank
 const bmap = new Map();          // bullet id -> bullet
@@ -64,7 +64,7 @@ export function isOnline() { return state.online; }
 export function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 
 // Resolves when the server has accepted you AND the first snapshot has arrived (you are in the world).
-export function connect(url, { name, token }) {
+export function connect(url, { name, token, wallet }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const w = new WebSocket(url);
@@ -77,7 +77,7 @@ export function connect(url, { name, token }) {
       reject(new Error(msg));
     };
     const timer = setTimeout(() => fail('Connection timed out. Is the game server running?'), 60000);   // free hosts can take ~50 s to wake up
-    w.onopen = () => w.send(JSON.stringify({ t: 'hello', v: PROTOCOL, fp: fingerprint(), name, token: token || undefined }));
+    w.onopen = () => w.send(JSON.stringify({ t: 'hello', v: PROTOCOL, fp: fingerprint(), name, token: token || undefined, wallet }));
     w.onerror = () => fail("Couldn't reach the game server.");
     w.onclose = (ev) => {
       if (!settled) return fail("Couldn't reach the game server.");
@@ -107,13 +107,12 @@ export function connect(url, { name, token }) {
 
 function enter(m) {
   soloId = player.id; savedRender = G.render;
-  soloWallet = { shards: player.shards, caps: { ...player.caps } };       // your offline shards come back when you leave
   L.clearWorld();
   L.setWalls(m.walls);
   for (const mp of [remote, bmap, bstatic, smap]) mp.clear();
   player.id = m.id; player.label = m.label; player.verified = !!m.verified; player.isPlayer = true;
   player.dead = true;                                   // alive as soon as the first snapshot says so
-  Object.assign(state, { online: true, ready: false, id: m.id, view: m.view, role: m.role || '', perms: m.perms || {}, error: '', targets: [], lb: [] });
+  Object.assign(state, { online: true, ready: false, id: m.id, view: m.view, role: m.role || '', perms: m.perms || {}, error: '', targets: [], lb: [], clean: true });
   myKey = ''; srv = null; lastSend = 0; pingT = 0; lastView = 0; lastIn = null;
 }
 
@@ -128,7 +127,6 @@ export function leave() {
     if (soloId !== null) player.id = soloId;
     if (savedRender !== null) G.render = savedRender;
     player.god = player.bypass = player.staffTanks = false;
-    if (soloWallet) { player.shards = soloWallet.shards; player.caps = soloWallet.caps; soloWallet = null; }
   }
 }
 
@@ -155,6 +153,7 @@ function applySnapshot(m) {
   UPGRADES.forEach((k, i) => { player.upg[k] = me.up[i]; });
   if (key !== myKey) { myKey = key; player.recalc(); }
   player.hp = me.hp; player.kills = me.kl; player.combatUntil = G.t + me.cb;
+  state.clean = me.cl !== 0;
   player.shards = me.sd || 0; UPGRADES.forEach((k, i) => { player.caps[k] = me.cp[i]; });
   player.bypass = !!me.by; player.bypassCap = me.cap; player.god = !!me.god; player.staffTanks = !!me.st;
   const wasDead = player.dead;

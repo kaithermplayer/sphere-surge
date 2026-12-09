@@ -9,67 +9,46 @@ import { serverUrl, SERVER_URL } from './server-config.js';
 
 const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG, ABS_MAX_UPG } = L;
 
-// ---- shards (offline wallet: kept in this browser; online the server keeps it for your account) ----
-const WALLET_KEY = 'sphereWallet1';
-let lastWallet = '';
-try {
-  const w = JSON.parse(localStorage.getItem(WALLET_KEY) || 'null');
-  if (w) {
-    player.shards = Math.max(0, Math.floor(Number(w.s)) || 0);
-    for (const k of UPGRADES) player.caps[k] = Math.max(MAX_UPG, Math.min(ABS_MAX_UPG, Math.floor(Number(w.c && w.c[k])) || MAX_UPG));
-    lastWallet = JSON.stringify({ s: player.shards, c: player.caps });
-  }
-} catch (e) { /* no saved wallet */ }
+// ---- shards: ONE wallet (shards + unlocked stat caps) used by Bot Server and FFA Online ----
+// Guests: kept in this browser. Signed-in players: kept in their account (and cached here), so it follows them to any device.
+const WALLET_PREFIX = 'sphereWallet2:';
+let walletOwner = 'guest', lastWallet = '', walletTimer = 0;
+const walletNow = () => ({ s: player.shards, c: { ...player.caps } });
+function cleanWallet(w) {
+  const c = {};
+  for (const k of UPGRADES) c[k] = Math.max(MAX_UPG, Math.min(ABS_MAX_UPG, Math.floor(Number(w && w.c && w.c[k])) || MAX_UPG));
+  return { s: Math.max(0, Math.floor(Number(w && w.s)) || 0), c };
+}
+function readLocalWallet(owner) {
+  try { const w = JSON.parse(localStorage.getItem(WALLET_PREFIX + owner) || 'null'); return w ? cleanWallet(w) : null; } catch (e) { return null; }
+}
+function applyWallet(w) {
+  player.shards = w.s;
+  for (const k of UPGRADES) player.caps[k] = w.c[k];
+  lastWallet = JSON.stringify(walletNow());
+}
 function saveWallet() {
-  if (Net.state.online) return;
-  const s = JSON.stringify({ s: player.shards, c: player.caps });
+  const w = walletNow(), s = JSON.stringify(w);
   if (s === lastWallet) return;
   lastWallet = s;
-  try { localStorage.setItem(WALLET_KEY, s); } catch (e) { /* storage blocked */ }
-}   // UPGRADE_NAMES: see L.upgradeName for melee tanks
-const ARENA = CFG.ARENA;
-const $ = (id) => document.getElementById(id);
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-// Touch devices (phones / tablets) get on-screen sticks and touch camera controls. This flips automatically
-// if the player starts using a mouse (or a finger) instead, so laptops with touchscreens work both ways.
-let touchMode = window.matchMedia('(pointer: coarse)').matches;
-document.body.classList.toggle('touch', touchMode);
-
-// Admin panel + the STORM tank depend on the account's staff role (see PERMS in accounts.js).
-let adminOpen = false;
-
-// ---------------------------------------------------------------------------
-// Saved settings
-// ---------------------------------------------------------------------------
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('spheresiege.' + k); return v === null ? d : v; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('spheresiege.' + k, String(v)); } catch (e) { /* private mode */ } },
-};
-L.setRender(Number(store.get('render', touchMode ? Math.min(CFG.RENDER_DEFAULT, 90) : CFG.RENDER_DEFAULT)));   // phones start with a shorter view
-let sens = Number(store.get('sens', 22)) / 100;     // degrees of camera turn per pixel of mouse movement
-let sfxVol = Number(store.get('sfx', 70)), musicVol = Number(store.get('music', 30));
-Snd.setVolumes(sfxVol / 100, musicVol / 100);
-
-L.initWorld();                                      // builds the walls, shapes and bots (walls are needed below)
-
-// ---------------------------------------------------------------------------
-// Three.js scene
-// ---------------------------------------------------------------------------
-const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
-const applyPixelRatio = () => renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touchMode ? 1.5 : 2));   // phones: cheaper pixels
-applyPixelRatio();
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffffff);
-scene.fog = new THREE.Fog(0xffffff, 100, 200);
-const camera = new THREE.PerspectiveCamera(45, 1, 1, 500);
-
-function resize() {
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  try { localStorage.setItem(WALLET_PREFIX + walletOwner, s); } catch (e) { /* storage blocked */ }
+  clearTimeout(walletTimer);
+  if (walletOwner !== 'guest') walletTimer = setTimeout(() => Acc.saveWallet(walletNow()), 3000);
 }
-window.addEventListener('resize', resize);
+{ const w0 = readLocalWallet('guest'); if (w0) applyWallet(w0); }
+// follow the signed-in account: switch to its wallet once it has loaded (a brand-new account keeps what you earned as a guest)
+function syncWalletOwner() {
+  const s = Acc.state, owner = s.user ? s.user.uid : 'guest';
+  if (!s.ready || owner === walletOwner || Net.state.online) return;
+  if (owner !== 'guest' && !s.walletLoaded) return;
+  let w = owner === 'guest' ? readLocalWallet('guest') : s.wallet ? cleanWallet(s.wallet) : readLocalWallet(owner);
+  if (!w) w = owner !== 'guest' && walletOwner === 'guest' ? cleanWallet(walletNow()) : cleanWallet(null);
+  walletOwner = owner;
+  applyWallet(w);
+  lastWallet = '';
+  saveWallet();
+}
+let boardLevel = 0, boardT = 0;window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 250));   // iOS reports the old size at first
 resize();
 
@@ -800,6 +779,7 @@ function doUpgrade(k) {
 let connecting = false, awaitSpawn = false, awaitT = 0;
 function startGame(name, mode) {
   if (mode === 'online') return void startOnline(name);
+  syncWalletOwner();
   L.spawnPlayer(name);
   syncIdentity();
   Acc.beginRun();
@@ -818,7 +798,7 @@ async function startOnline(name) {
   const wake = setTimeout(() => Menu.setBusy(true, 'Connecting… the server may be waking up'), 6000);   // free hosts sleep when idle
   try {
     const token = await Acc.getIdToken();                          // signed-in players prove who they are; guests just send a name
-    await Net.connect(serverUrl(), { name, token });
+    await Net.connect(serverUrl(), { name, token, wallet: walletNow() });
   } catch (err) {
     clearTimeout(wake);
     const hint = !SERVER_URL && /github\.io$/.test(location.hostname) ? ' This page is on GitHub Pages: set SERVER_URL in server-config.js.' : '';
@@ -1005,6 +985,7 @@ $('adminClose').addEventListener('click', () => setAdminOpen(false));
 function syncIdentity() { if (!Net.state.online) player.verified = !!(Acc.state.profile && Acc.state.profile.verified); }
 let lastStorm = false;
 Acc.onChange(() => {
+  syncWalletOwner();
   const panel = Acc.can('panel'), storm = Acc.can('storm');
   const god = Acc.can('god');                                 // god mode is owner-only
   if (!Net.state.online) {                                    // offline these flags are ours; online the server decides them
@@ -1117,8 +1098,8 @@ const UPG_TIPS_MELEE = {
 // railguns: Bullet Speed = beam range, Reload = charge speed, Bullet Health = beam power
 const UPG_TIPS_RAIL = {
   bspeed: 'Beam range: how far the beam reaches.',
-  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/6) and you can fire again sooner (down to 0.5 s).',
-  bhealth: 'Beam power: punches through tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
+  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/3, so 3 shots at most) and you can fire again sooner (down to 0.5 s).',
+  bhealth: 'Beam power: burns through enemy bullets (they shield what is behind them) and tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
 };
 const UPG_TIPS_KIND = { melee: UPG_TIPS_MELEE, rail: UPG_TIPS_RAIL };
 const upgList = $('upgList');
@@ -1289,6 +1270,13 @@ function updateHUD() {
       cr.b.disabled = p.shards < cost;
     });
   }
+
+  // global leaderboard: only FFA Online, only while this run has not touched the admin panel
+  if (Net.state.online && Net.state.clean && phase === 'playing' && Acc.state.profile && p.level > boardLevel && performance.now() - boardT > 4000) {
+    boardLevel = p.level; boardT = performance.now();
+    Acc.reportLevel(p.level);
+  }
+  if (!Net.state.online) boardLevel = 0;
 
   // evolve button badge + auto-open when a new evolution unlocks
   const ready = phase === 'playing' && !p.dead ? p.evolveOptions() : [];

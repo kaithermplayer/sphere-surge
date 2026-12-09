@@ -42,7 +42,7 @@ export function playerName() {
 }
 
 // ---------------------------------------------------------------- pop-ups
-const modals = { auth: $('authModal'), profile: $('profileModal'), how: $('howModal'), owner: $('ownerModal') };
+const modals = { auth: $('authModal'), profile: $('profileModal'), how: $('howModal'), owner: $('ownerModal'), board: $('boardModal') };
 export const modalOpen = () => Object.values(modals).some((m) => !m.classList.contains('hidden'));
 // while connecting to a server: lock the mode list and say what is happening
 export function setBusy(on, text) {
@@ -52,7 +52,7 @@ export function setBusy(on, text) {
 }
 
 export function closeTopModal() {
-  for (const k of ['auth', 'profile', 'how', 'owner']) if (!modals[k].classList.contains('hidden')) { closeModal(k); return true; }
+  for (const k of ['auth', 'profile', 'how', 'owner', 'board']) if (!modals[k].classList.contains('hidden')) { closeModal(k); return true; }
   if (!$('modeView').classList.contains('hidden')) { showMain(); return true; }       // Esc goes back from the mode list
   return false;
 }
@@ -194,6 +194,22 @@ function fillProfile() {
   $('stGames').textContent = fmt(p.gamesPlayed);
 }
 function openProfile() { fillProfile(); openModal('profile'); }
+
+// ---------------------------------------------------------------- global leaderboard
+async function loadBoard() {
+  const list = $('boardList'), msg = $('boardMsg');
+  msg.textContent = 'Loading…'; list.innerHTML = '';
+  try {
+    const rows = await Acc.fetchBoard();
+    const me = Acc.state.profile ? Acc.state.profile.username.toLowerCase() : '';
+    list.innerHTML = rows.map((r, i) => `<li class="${r.username.toLowerCase() === me ? 'me' : ''}"><i>${i + 1}</i><span>${esc(r.username)}${r.verified ? VERIFIED : ''}</span><b>Lv ${r.level}</b></li>`).join('');
+    msg.textContent = rows.length ? '' : 'Nobody is on the board yet. Sign in and play FFA Online to be the first!';
+  } catch (err) {
+    msg.textContent = err && err.code === 'app/disabled' ? 'The leaderboard needs accounts, which are not set up on this copy of the game.'
+      : err && err.code === 'permission-denied' ? 'The database refused that. Publish the leaderboard rules from firestore-rules-additions.txt.' : 'Could not load the leaderboard. Check your connection.';
+  }
+}
+function openBoard() { openModal('board'); loadBoard(); }
 $('profLogout').addEventListener('click', async () => { try { await Acc.logOut(); closeModal('profile'); } catch (err) { toast(Acc.friendlyError(err)); } });
 
 
@@ -304,10 +320,12 @@ export function init(callbacks) {
   $('deadSignin').addEventListener('click', () => openAuth('login'));
   $('navHow').addEventListener('click', () => openModal('how'));
   $('navStats').addEventListener('click', () => (Acc.state.profile ? openProfile() : openAuth('signup', 'Create an account to track your stats.')));
+  $('navBoard').addEventListener('click', openBoard);
+  $('boardRefresh').addEventListener('click', loadBoard);
   $('navSettings').addEventListener('click', () => cb.onSettings());
   $('navOwner').addEventListener('click', openOwner);
   for (const el of document.querySelectorAll('[data-close]')) el.addEventListener('click', () => closeModal(el.dataset.close));
-  for (const k of ['profile', 'how']) modals[k].addEventListener('click', (e) => { if (e.target === modals[k]) closeModal(k); });
+  for (const k of ['profile', 'how', 'board']) modals[k].addEventListener('click', (e) => { if (e.target === modals[k]) closeModal(k); });
   Acc.onChange(onAcc);
   Acc.init();
   if (!cb.isTouch()) $('nameInput').focus();
