@@ -35,7 +35,7 @@ export const MAX_UPG = 12;          // every stat can be upgraded this far for f
 export const ABS_MAX_UPG = 19;      // with shards, each stat's cap can be raised one level at a time up to this
 // ---- GLOBAL stat tuning (change these to rebalance every tank at once) ----
 export const STAT_GAIN = .85;       // global nerf: every upgrade level gives this share of what it used to
-export const SOFT_SLOPE = .15;      // levels above MAX_UPG only count this much (so 13-19 are worth very little next to 1-12)
+export const SOFT_SLOPE = .25;      // levels above MAX_UPG only count this much (so 13-19 are worth very little next to 1-12)
 // What an upgrade level is worth in the stat formulas. 1..12 count fully; each level past 12 adds only SOFT_SLOPE of one.
 export const statEff = (n) => (n <= MAX_UPG ? n : MAX_UPG + (n - MAX_UPG) * SOFT_SLOPE) * STAT_GAIN;
 // ---- shards: the currency that raises a stat's cap ----
