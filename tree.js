@@ -24,7 +24,12 @@
 //  Server and players must all use the SAME tree.js (the server refuses players whose copy differs, so refresh after changing it).
 export const DISABLED = [
   // 'scatter',        <- example: removes Scatter; Grapeshot would then evolve from Fiveway
+  'blastLord', 'twinblast', 'triblast', 'fourblast', 'thunderblast', 'stormblast',      // the Blast Lord line (removed for now: delete these names to bring it back)
 ];
+
+// Tanks marked  quest: true  below are the ones that are earned through quests in the original game.
+// While this is false they are NOT obtainable by players (staff can still use them). Set it to true to let everyone evolve into them.
+export const QUEST_TANKS_OBTAINABLE = false;
 
 export function buildTree(mk, H) {
   const { fan, ring, row } = H;
@@ -78,15 +83,15 @@ export function buildTree(mk, H) {
     ['orchestra', 'Orchestra', 130, ['quad'], 'sh', groups(4, 3, .5), { recoil: 0 }],
     ['ultra', 'ULTRA', 130, ['twelveway'], 'sh', ring(16), { recoil: 0 }],
     ['prime', 'Prime', 200, ['orbitronSr'], 'sh', ring(12), { recoil: 0, dmg: .9, pen: 1.3, hp: 1.8, size: 1.3 }],
-    ['hyper', 'Hyper', 300, ['ultra'], 'sh', ring(24), { recoil: 0, dmg: 1.0, pen: 1.4, hp: 2.2, size: 1.4 }],
+    ['hyper', 'Hyper', 300, ['ultra'], 'sh', ring(24), { recoil: 0, dmg: 1.0, pen: 1.4, hp: 2.2, size: 1.4, quest: true }],
 
     // ------------------------------------------------------------------ Shooter + Sniper
     ['seeker', 'Seeker', 30, ['scout'], 'sh', [[0, 0]], { bspeed: 1.5, life: 2.8, dmg: 1.1, reload: .8, pen: .9, spread: .01 }],
     ['tracker', 'Tracker', 42, ['seeker'], 'sh', [[0, 0]], { bspeed: 1.6, life: 3.0, dmg: 1.2, reload: .8, pen: .95, spread: .01, tags: ['Binoculars'] }],
     ['burst', 'Burst', 80, ['tracker'], 'sh', row(3, .3), { reload: .75, dmg: .6, bspeed: 1.6, spread: .02, life: 2.8 }],
     ['hunter', 'Hunter', 80, ['tracker'], 'sh', [[-.35, 0], [.35, 0]], { alt: true, reload: .7, dmg: 1.4, bspeed: 1.8, life: 3.2, tags: ['Binoculars'] }],
-    ['lancer', 'Lancer', 110, ['hunter'], 'sh', [[0, 0]], { bl: 2.7, reload: 1.1, dmg: 2.4, bspeed: 2.1, life: 3.6, pen: 1.3, tags: ['Binoculars'] }],
-    ['surge', 'Surge', 130, ['burst'], 'sh', row(5, .3), { reload: .7, dmg: .55, bspeed: 1.8, life: 3.0 }],
+    ['lancer', 'Lancer', 110, ['hunter'], 'sh', [[0, 0]], { bl: 2.7, reload: 1.1, dmg: 2.4, bspeed: 2.1, life: 3.6, pen: 1.3, tags: ['Binoculars'], quest: true }],
+    ['surge', 'Surge', 130, ['burst'], 'sh', row(5, .3), { reload: .7, dmg: .55, bspeed: 1.8, life: 3.0, quest: true }],
 
     // ------------------------------------------------------------------ Shooter + Spammer
     ['dion', 'Dion', 130, ['quad'], 'sh', ring(6), { reload: .4, dmg: .45, bsize: .7, spread: .09, pen: .6, recoil: 0 }],
@@ -98,11 +103,11 @@ export function buildTree(mk, H) {
     ['fortress', 'Fortress', 110, ['megaSpiker'], 'sh', [[0, 0], [0, 120], [0, -120]], { spikes: 8, body: 3.5, hp: 1.8, size: 1.2 }],
     ['gladiator', 'Gladiator', 110, ['powerhouse'], 'sh', ALT.barrels, { alt: true, reload: .6, dmg: .9, spikes: 6, body: 3, hp: 1.5 }],
     ['tundra', 'Tundra', 110, ['powerhouse'], 'sh', fan(3, 40), { spikes: 6, body: 3, hp: 1.5 }],
-    ['castle', 'Castle', 130, ['fortress'], 'sh', [[0, 0], [0, 90], [0, -90], rear], { spikes: 8, body: 4, hp: 2.2, size: 1.3 }],
-    ['comet', 'Comet', 130, ['plower'], 'sh', [[0, 0]], { bspeed: 1.4, dmg: 1.6, reload: .9, bsize: 1.2, spikes: 6, body: 3, speed: 1.3, hp: 1.3 }],
-    ['emperor', 'Emperor', 130, ['gladiator'], 'sh', [...row(3, .5), rear], { spikes: 8, body: 4.5, hp: 2 }],
+    ['castle', 'Castle', 130, ['fortress'], 'sh', [[0, 0], [0, 90], [0, -90], rear], { spikes: 8, body: 4, hp: 2.2, size: 1.3, quest: true }],
+    ['comet', 'Comet', 130, ['plower'], 'sh', [[0, 0]], { bspeed: 1.4, dmg: 1.6, reload: .9, bsize: 1.2, spikes: 6, body: 3, speed: 1.3, hp: 1.3, quest: true }],
+    ['emperor', 'Emperor', 130, ['gladiator'], 'sh', [...row(3, .5), rear], { spikes: 8, body: 4.5, hp: 2, quest: true }],
     ['godfather', 'Godfather', 130, ['trilord'], 'sh', fan(5, 90), { spikes: 6, body: 4, hp: 1.8 }],
-    ['hiTundra', 'Hi-Tundra', 130, ['tundra'], 'sh', fan(5, 70), { spikes: 6, body: 3.5, hp: 1.7 }],
+    ['hiTundra', 'Hi-Tundra', 130, ['tundra'], 'sh', fan(5, 70), { spikes: 6, body: 3.5, hp: 1.7, quest: true }],
     ['overload', 'Overload', 130, ['trilord'], 'sh', ring(8), { spikes: 8, body: 4, hp: 1.8, recoil: 0 }],
     ['hover', 'Hover', 110, ['orbitron'], 'sh', [[0, 0], rear], { spikes: 6, body: 3, speed: 1.5, hp: 1.2 }],
     ['epsilon', 'Epsilon', 130, ['grapeshot'], 'sh', ring(10), { spikes: 10, body: 5, hp: 2.2, size: 1.3, recoil: 0 }],
@@ -115,13 +120,13 @@ export function buildTree(mk, H) {
     ['intruder', 'Intruder', 80, ['shadow'], 'sn', [[0, 0]], { dmg: 1.6, reload: .9, bspeed: 2.1, speed: 1.15, tags: ['Cloak'] }],
     ['mammoth', 'Mammoth', 80, ['ace', 'shadow'], 'sn', [[0, 0]], { bl: 2.8, bw: .8, dmg: 4.2, reload: 2.2, bsize: 1.3, pen: 2, bspeed: 2.1 }],
     ['watcher', 'Watcher', 80, ['ace'], 'sn', [[0, 0]], { dmg: 2.8, reload: 1.6, bspeed: 2.4, life: 4.0, tags: ['Binoculars'] }],
-    ['agent', 'Agent', 110, ['watcher'], 'sn', [[0, 0]], { dmg: 3.2, reload: 1.4, bspeed: 2.6, life: 4.4, tags: ['Binoculars'] }],
-    ['elite', 'Elite', 110, ['intruder'], 'sn', [[0, 0]], { dmg: 1.7, reload: .6, bspeed: 2.3, tags: ['Hunter'] }],
+    ['agent', 'Agent', 110, ['watcher'], 'sn', [[0, 0]], { dmg: 3.2, reload: 1.4, bspeed: 2.6, life: 4.4, tags: ['Binoculars'], quest: true }],
+    ['elite', 'Elite', 110, ['intruder'], 'sn', [[0, 0]], { dmg: 1.7, reload: .6, bspeed: 2.3, tags: ['Hunter'], quest: true }],
     ['helix', 'Helix', 110, ['watcher', 'intruder'], 'sn', ALT.barrels, { alt: true, dmg: 2.4, reload: .9, bspeed: 2.4 }],
-    ['hypershot', 'Hypershot', 110, ['watcher', 'intruder'], 'sn', [[0, 0]], { dmg: 3.6, reload: 1.7, bspeed: 2.8, bsize: .9 }],
+    ['hypershot', 'Hypershot', 110, ['watcher', 'intruder'], 'sn', [[0, 0]], { dmg: 3.6, reload: 1.7, bspeed: 2.8, bsize: .9, quest: true }],
     ['suppressor', 'Suppressor', 110, ['watcher', 'intruder'], 'sn', [[0, 0]], { dmg: 1.5, reload: .45, bspeed: 2.5, spread: .02, tags: ['Sniper'] }],
-    ['compensator', 'Compensator', 130, ['suppressor'], 'sn', [[0, 0], [0, 6], [0, -6]], { dmg: 1.6, reload: .5, bspeed: 2.6, spread: .02, tags: ['Sentry', 'Sniper'] }],
-    ['doomshot', 'Doomshot', 130, ['hypershot'], 'sn', [[0, 0]], { dmg: 5, reload: 2.0, bspeed: 3, bsize: 1.2, pen: 2 }],
+    ['compensator', 'Compensator', 130, ['suppressor'], 'sn', [[0, 0], [0, 6], [0, -6]], { dmg: 1.6, reload: .5, bspeed: 2.6, spread: .02, tags: ['Sentry', 'Sniper'], quest: true }],
+    ['doomshot', 'Doomshot', 130, ['hypershot'], 'sn', [[0, 0]], { dmg: 5, reload: 2.0, bspeed: 3, bsize: 1.2, pen: 2, quest: true }],
     ['gamma', 'Gamma', 150, ['watcher', 'intruder'], 'sn', [[0, 0]], { dmg: 6, reload: 2.6, bspeed: 3.2, bsize: 1.4, pen: 2.4, life: 5 }],
 
     // ------------------------------------------------------------------ Spammer
@@ -137,16 +142,16 @@ export function buildTree(mk, H) {
     ['multiplier', 'Multiplier', 110, ['blaster'], 'sp', [[0, 0], [0, 90], [0, -90], rear], { reload: .28 }],
     ['siren', 'Siren', 110, ['harpy'], 'sp', fan(5, 60), { reload: .2 }],
     ['cyborg', 'Cyborg', 130, ['hiGunner'], 'sp', row(6, .4), { alt: true, reload: .1 }],
-    ['hydrastorm', 'Hydrastorm', 130, ['hyperstorm'], 'sp', ring(8), { reload: .22, recoil: 0 }],
+    ['hydrastorm', 'Hydrastorm', 130, ['hyperstorm'], 'sp', ring(8), { reload: .22, recoil: 0, quest: true }],
     ['volt', 'Volt', 130, ['dualPhoenix'], 'sp', [[-.6, 0], [.6, 0], [0, 0]], { reload: .15, spread: .1 }],
     ['super', 'Super', 200, ['grapeshot'], 'sp', ring(12), { reload: .2, recoil: 0, hp: 1.6, size: 1.25 }],
 
     // ------------------------------------------------------------------ Spammer + Gatler
-    ['gatler', 'Gatler', 60, ['gunner'], 'gt', row(4, .4), {}],
-    ['minigun', 'Minigun', 80, ['gatler'], 'gt', row(5, .35), { reload: .12 }],
-    ['chaingun', 'Chaingun', 130, ['minigun'], 'gt', row(7, .3), { reload: .07 }],
-    ['machinegun', 'Machinegun', 130, ['minigun'], 'gt', [...row(5, .35), rear], { reload: .09 }],
-    ['rotary', 'Rotary', 130, ['minigun'], 'gt', ring(6), { reload: .06, recoil: 0 }],
+    ['gatler', 'Gatler', 60, ['gunner'], 'gt', row(4, .4), { quest: true }],
+    ['minigun', 'Minigun', 80, ['gatler'], 'gt', row(5, .35), { reload: .12, quest: true }],
+    ['chaingun', 'Chaingun', 130, ['minigun'], 'gt', row(7, .3), { reload: .07, quest: true }],
+    ['machinegun', 'Machinegun', 130, ['minigun'], 'gt', [...row(5, .35), rear], { reload: .09, quest: true }],
+    ['rotary', 'Rotary', 130, ['minigun'], 'gt', ring(6), { reload: .06, recoil: 0, quest: true }],
 
     // ------------------------------------------------------------------ Spammer + Cluster
     ['blastLord', 'Blast Lord', 30, ['basic'], 'cl', [[0, 0]], { reload: .6, dmg: .5, bsize: 1, frag: { n: 4 } }],
@@ -167,7 +172,7 @@ export function buildTree(mk, H) {
     ['fuse', 'Fuse', 42, ['shredder'], 'me', [], { hp: 1.5, speed: 1.5, body: 6, spikes: 8, tags: ['Cloak'] }],
     ['sharp', 'Sharp', 42, ['shredder'], 'me', [], { hp: 2.0, speed: 1.1, body: 7, spikes: 10, size: 1.15 }],
     ['athena', 'Athena', 60, ['sharp', 'fuse'], 'me', [], { hp: 2.2, speed: 1.3, body: 8, spikes: 10, size: 1.15 }],
-    ['ares', 'Ares', 80, ['athena'], 'me', [], { hp: 2.6, speed: 1.4, body: 10, spikes: 12, size: 1.2 }],
+    ['ares', 'Ares', 80, ['athena'], 'me', [], { hp: 2.6, speed: 1.4, body: 10, spikes: 12, size: 1.2, quest: true }],
     ['apollo', 'Apollo', 110, ['ares'], 'me', [], { hp: 3.0, speed: 1.5, body: 12, spikes: 12, size: 1.25 }],
     ['megaShredder', 'Mega Shredder', 110, ['sharp'], 'me', [], { hp: 3.5, speed: .95, body: 12, spikes: 14, size: 1.45 }],
     ['shuriken', 'Shuriken', 110, ['fuse'], 'me', [], { hp: 2.2, speed: 2.1, body: 9, spikes: 4, tags: ['Ambush', 'Cloak'] }],
@@ -175,7 +180,7 @@ export function buildTree(mk, H) {
     ['artemis', 'Artemis', 130, ['apollo', 'athena'], 'me', [], { hp: 3.5, speed: 1.9, body: 14, spikes: 14, size: 1.3 }],
     ['blizzard', 'Blizzard', 110, ['megaFreezer'], 'me', [], { hp: 2.5, speed: 1.4, body: 9, spikes: 12, size: 1.2 }],
     ['plower', 'Plower', 80, ['rocket', 'sharp', 'fuse'], 'me', [[0, 0]], { dmg: .8, reload: .9, spikes: 8, body: 5, hp: 1.8, speed: 1.1 }],
-    ['dozer', 'Dozer', 130, ['plower'], 'me', [[0, 0], rear], { dmg: .9, reload: .8, spikes: 10, body: 8, hp: 2.8, size: 1.35 }],
+    ['dozer', 'Dozer', 130, ['plower'], 'me', [[0, 0], rear], { dmg: .9, reload: .8, spikes: 10, body: 8, hp: 2.8, size: 1.35, quest: true }],
 
     // ------------------------------------------------------------------ Spiker
     ['spiker', 'Spiker', 30, ['scout'], 'sk', [[0, 0]], { reload: .9 }],
@@ -206,7 +211,7 @@ export function buildTree(mk, H) {
     ['doubleBuckshot', 'Double Buckshot', 60, ['buckshot'], 'sg', ALT.barrels, { alt: true, pellets: 6, spread: .32, reload: 1.6 }],
     ['flockshot', 'Flockshot', 110, ['doubleBirdshot'], 'sg', fan(3, 60), { pellets: 4, spread: .2, reload: 2.2, bspeed: 1.25, life: 1.2 }],
     ['megashot', 'Megashot', 110, ['doubleBuckshot'], 'sg', [[0, 0]], { pellets: 12, spread: .35, reload: 3.0, bw: 1.3, bsize: .9 }],
-    ['blunderbuss', 'Blunderbuss', 130, ['megashot', 'flockshot'], 'sg', [[0, 0]], { pellets: 16, spread: .45, reload: 3.2, bw: 1.5, bsize: 1.0, dmg: .6 }],
+    ['blunderbuss', 'Blunderbuss', 130, ['megashot', 'flockshot'], 'sg', [[0, 0]], { pellets: 16, spread: .45, reload: 3.2, bw: 1.5, bsize: 1.0, dmg: .6, quest: true }],
     ['snowflake', 'Snowflake', 150, ['megashot', 'flockshot', 'buckshot'], 'sg', ring(6), { pellets: 5, spread: .22, reload: 3.5, recoil: 12 }],
 
     // ------------------------------------------------------------------ Heavy
@@ -215,8 +220,8 @@ export function buildTree(mk, H) {
 
     // ------------------------------------------------------------------ Cluster
     ['breaker', 'Breaker', 60, ['devourer'], 'cl', [[0, 0]], { bsize: 1.6, frag: { n: 6 }, hp: 1.3 }],
-    ['cluster', 'Cluster', 80, ['breaker'], 'cl', [[0, 0]], { bsize: 1.7, frag: { n: 8 }, hp: 1.3 }],
-    ['fracture', 'Fracture', 110, ['cluster'], 'cl', ALT.barrels, { alt: true, reload: .9, bsize: 1.5, frag: { n: 9 }, hp: 1.4 }],
+    ['cluster', 'Cluster', 80, ['breaker'], 'cl', [[0, 0]], { bsize: 1.7, frag: { n: 8 }, hp: 1.3, quest: true }],
+    ['fracture', 'Fracture', 110, ['cluster'], 'cl', ALT.barrels, { alt: true, reload: .9, bsize: 1.5, frag: { n: 9 }, hp: 1.4, quest: true }],
     ['delta', 'Delta', 150, ['fracture', 'breaker'], 'cl', [[0, 0], [0, 25], [0, -25]], { bsize: 1.5, frag: { n: 9 }, hp: 1.5, reload: 1.1 }],
     ['omega', 'Omega', 150, ['fracture', 'breaker'], 'cl', [[0, 0]], { bsize: 2.4, dmg: 1.6, frag: { n: 16 }, hp: 1.6, reload: 1.6 }],
     ['recursive', 'Recursive', 150, ['fracture', 'breaker'], 'cl', [[0, 0]], { bsize: 1.8, frag: { n: 6, sub: { n: 5 } }, hp: 1.5, reload: 1.4 }],
@@ -249,7 +254,7 @@ export function buildTree(mk, H) {
   // barrel helpers: [[0,0]] one barrel | row(3, .5) three side by side | fan(5, 80) five spread over 80 degrees |
   //                 ring(6) six around the tank | [[0,0],[0,180]] front + back | add {alt:true} to fire the barrels in turns
   // tweaks you can set: reload dmg bspeed bsize pen life spread pellets recoil hp speed size body spikes bw bl
-  //                     slow home frag:{n} beamMult admin:true (staff only)
+  //                     slow home frag:{n} beamMult admin:true (staff only) quest:true (locked while QUEST_TANKS_OBTAINABLE is false)
   const MY_TANKS = [
   ];
 
@@ -286,8 +291,8 @@ export function buildTree(mk, H) {
       base.size = (base.size || 1) * Math.min(1.25, 1 + .008 * vol);
       if (base.bsize !== undefined) base.bsize *= Math.max(.7, 1 - .012 * vol);
     }
-    const { tags, ...rest } = tw;
-    const c = mk(name, barrels, lvl, [], f.label, { ...base, ...rest });
+    const { tags, quest, ...rest } = tw;
+    const c = mk(name, barrels, lvl, [], f.label, { ...base, ...rest, quest: !!quest, locked: !!quest && !QUEST_TANKS_OBTAINABLE });
     c.from = from; c.fam = fam; c.tags = tags || [];
     out[key] = c;
   }

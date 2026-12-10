@@ -460,7 +460,7 @@ export class Tank {
   need() { return xpNeed(this.level); }
   // every evolution this tank can see (admin-only tanks like STORM are hidden unless this tank has staffTanks)
   evolveChoices() {
-    return CLASSES[this.cls].nxt.filter((n) => !CLASSES[n].admin || (this.isPlayer && this.staffTanks));
+    return CLASSES[this.cls].nxt.filter((n) => (!CLASSES[n].admin && !CLASSES[n].locked) || (this.isPlayer && this.staffTanks));   // staff-only and quest-locked tanks can't be evolved into
   }
   evolveOptions() {
     return this.evolveChoices().filter((n) => CLASSES[n].lvl <= this.level);

@@ -1236,10 +1236,10 @@ function idxSpecial(c) {
 }
 function idxChip(key) {
   const c = CLASSES[key], b = document.createElement('button');
-  b.type = 'button'; b.className = 'idx-chip'; b.title = c.name;
+  b.type = 'button'; b.className = 'idx-chip' + (c.locked ? ' locked' : ''); b.title = c.locked ? `${c.name} (quest tank: not obtainable right now)` : c.name;
   const cv = document.createElement('canvas'); cv.width = cv.height = 64; drawTankIcon(cv, key);
   const nm = document.createElement('span'); nm.textContent = c.name;
-  const lv = document.createElement('em'); lv.textContent = `Lv ${c.lvl}`;
+  const lv = document.createElement('em'); lv.textContent = c.locked ? `Lv ${c.lvl} \u{1F512}` : `Lv ${c.lvl}`;
   b.append(cv, nm, lv);
   b.addEventListener('click', () => idxShow(key));
   return b;
@@ -1265,6 +1265,7 @@ function idxShow(key, push = true) {
   info.append(h, p1);
   const sp = idxSpecial(c);
   if (sp.length) { const p2 = document.createElement('p'); p2.textContent = sp.join(' · '); info.appendChild(p2); }
+  if (c.locked) { const pl = document.createElement('p'); pl.textContent = 'Quest tank: not obtainable right now.'; info.appendChild(pl); }
   if (c.tags && c.tags.length) { const p3 = document.createElement('p'); p3.textContent = `Original ability: ${c.tags.join(', ')} (not in this game yet)`; info.appendChild(p3); }
   top.append(cv, info); view.appendChild(top);
   const route = idxRoute(key);
