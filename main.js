@@ -7,7 +7,49 @@ import * as Acc from './accounts.js';
 import * as Net from './net.js';
 import { serverUrl, SERVER_URL } from './server-config.js';
 
-const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG } = L;   // UPGRADE_NAMES: see L.upgradeName for melee tanks
+const { CFG, CLASSES, G, tanks, bullets, loaded, player, UPGRADES, UPGRADE_NAMES, MAX_UPG, ABS_MAX_UPG } = L;
+
+// ---- shards: ONE wallet (shards + unlocked stat caps) used by Bot Server and FFA Online ----
+// Guests: kept in this browser. Signed-in players: kept in their account (and cached here), so it follows them to any device.
+const WALLET_PREFIX = 'sphereWallet2:';
+let walletOwner = 'guest', lastWallet = '', walletTimer = 0;
+const walletNow = () => ({ s: player.shards, c: { ...player.caps } });
+function cleanWallet(w) {
+  const c = {};
+  for (const k of UPGRADES) c[k] = Math.max(MAX_UPG, Math.min(ABS_MAX_UPG, Math.floor(Number(w && w.c && w.c[k])) || MAX_UPG));
+  return { s: Math.max(0, Math.floor(Number(w && w.s)) || 0), c };
+}
+function readLocalWallet(owner) {
+  try { const w = JSON.parse(localStorage.getItem(WALLET_PREFIX + owner) || 'null'); return w ? cleanWallet(w) : null; } catch (e) { return null; }
+}
+function applyWallet(w) {
+  player.shards = w.s;
+  for (const k of UPGRADES) player.caps[k] = w.c[k];
+  lastWallet = JSON.stringify(walletNow());
+}
+function saveWallet() {
+  const w = walletNow(), s = JSON.stringify(w);
+  if (s === lastWallet) return;
+  lastWallet = s;
+  try { localStorage.setItem(WALLET_PREFIX + walletOwner, s); } catch (e) { /* storage blocked */ }
+  clearTimeout(walletTimer);
+  if (walletOwner !== 'guest') walletTimer = setTimeout(() => Acc.saveWallet(walletNow()), 3000);
+}
+{ const w0 = readLocalWallet('guest'); if (w0) applyWallet(w0); }
+// follow the signed-in account: switch to its wallet once it has loaded (a brand-new account keeps what you earned as a guest)
+function syncWalletOwner() {
+  const s = Acc.state, owner = s.user ? s.user.uid : 'guest';
+  if (!s.ready || owner === walletOwner || Net.state.online) return;
+  if (owner !== 'guest' && !s.walletLoaded) return;
+  let w = owner === 'guest' ? readLocalWallet('guest') : s.wallet ? cleanWallet(s.wallet) : readLocalWallet(owner);
+  if (!w) w = owner !== 'guest' && walletOwner === 'guest' ? cleanWallet(walletNow()) : cleanWallet(null);
+  walletOwner = owner;
+  applyWallet(w);
+  lastWallet = '';
+  saveWallet();
+}
+let boardLevel = 0, boardT = 0;
+
 const ARENA = CFG.ARENA;
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -781,6 +823,7 @@ function doUpgrade(k) {
 let connecting = false, awaitSpawn = false, awaitT = 0;
 function startGame(name, mode) {
   if (mode === 'online') return void startOnline(name);
+  syncWalletOwner();
   L.spawnPlayer(name);
   syncIdentity();
   Acc.beginRun();
@@ -799,7 +842,7 @@ async function startOnline(name) {
   const wake = setTimeout(() => Menu.setBusy(true, 'Connecting… the server may be waking up'), 6000);   // free hosts sleep when idle
   try {
     const token = await Acc.getIdToken();                          // signed-in players prove who they are; guests just send a name
-    await Net.connect(serverUrl(), { name, token });
+    await Net.connect(serverUrl(), { name, token, wallet: walletNow() });
   } catch (err) {
     clearTimeout(wake);
     const hint = !SERVER_URL && /github\.io$/.test(location.hostname) ? ' This page is on GitHub Pages: set SERVER_URL in server-config.js.' : '';
@@ -986,6 +1029,7 @@ $('adminClose').addEventListener('click', () => setAdminOpen(false));
 function syncIdentity() { if (!Net.state.online) player.verified = !!(Acc.state.profile && Acc.state.profile.verified); }
 let lastStorm = false;
 Acc.onChange(() => {
+  syncWalletOwner();
   const panel = Acc.can('panel'), storm = Acc.can('storm');
   const god = Acc.can('god');                                 // god mode is owner-only
   if (!Net.state.online) {                                    // offline these flags are ours; online the server decides them
@@ -1058,9 +1102,13 @@ $('admLvlMax').addEventListener('click', () => { if (admDo('lvl', { n: 1000, tar
 $('admPtsBtn').addEventListener('click', () => { if (admDo('pts', { n: $('admPts').value }, () => L.adminGivePoints($('admPts').value))) Snd.upgrade(); });
 $('admBypass').addEventListener('change', () => { const on = $('admBypass').checked; if (Net.state.online) Net.admin('bypass', { on }); else player.bypass = on; cache.delete('upg'); });
 $('admGod').addEventListener('change', () => { const on = $('admGod').checked && Acc.can('god'); if (Net.state.online) Net.admin('god', { on }); else player.god = on; });
-$('admSpawn').addEventListener('click', () => { if (admDo('spawn', { count: $('admBotCount').value, xp: $('admBotXp').value, cls: admSel.value }, () => L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value))) Snd.upgrade(); });
+const botStats = () => Object.fromEntries(L.UPGRADES.map((k, i) => [k, $('admBu' + i).value]));      // '' = not set
+$('admSpawn').addEventListener('click', () => {
+  const stats = botStats();
+  if (admDo('spawn', { count: $('admBotCount').value, xp: $('admBotXp').value, cls: admSel.value, stats }, () => L.adminSpawnBots($('admBotCount').value, $('admBotXp').value, admSel.value, undefined, stats))) Snd.upgrade();
+});
 $('admClear').addEventListener('click', () => { admDo('clear', {}, () => L.adminClearBots()); });
-for (const [inp, btn] of [['admXp', 'admXpBtn'], ['admLvl', 'admLvlBtn'], ['admPts', 'admPtsBtn'], ['admBotCount', 'admSpawn'], ['admBotXp', 'admSpawn']]) {
+for (const [inp, btn] of [['admXp', 'admXpBtn'], ['admLvl', 'admLvlBtn'], ['admPts', 'admPtsBtn'], ['admBotCount', 'admSpawn'], ['admBotXp', 'admSpawn'], ...[0, 1, 2, 3, 4, 5].map((i) => ['admBu' + i, 'admSpawn'])]) {
   $(inp).addEventListener('keydown', (e) => { if (e.key === 'Enter') $(btn).click(); });
 }
 
@@ -1094,8 +1142,8 @@ const UPG_TIPS_MELEE = {
 // railguns: Bullet Speed = beam range, Reload = charge speed, Bullet Health = beam power
 const UPG_TIPS_RAIL = {
   bspeed: 'Beam range: how far the beam reaches.',
-  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/6) and you can fire again sooner (down to 0.5 s).',
-  bhealth: 'Beam power: punches through tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
+  reload: 'Charge speed: each shot costs less of your bar (1/2 down to 1/3, so 3 shots at most) and you can fire again sooner (down to 0.5 s).',
+  bhealth: 'Beam power: burns through enemy bullets (they shield what is behind them) and tanks with high Bullet Health, and refills your bar faster (after 3 s without shooting).',
 };
 const UPG_TIPS_KIND = { melee: UPG_TIPS_MELEE, rail: UPG_TIPS_RAIL };
 const upgList = $('upgList');
@@ -1107,12 +1155,25 @@ const upgRows = UPGRADES.map((k, i) => {
   const nm = document.createElement('span'); nm.textContent = UPGRADE_NAMES[i];   // renamed per tank in updateHUD
   const pipBox = document.createElement('span'); pipBox.className = 'pips';
   const pips = [];
-  for (let n = 0; n < MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = 'pip'; pipBox.appendChild(pe); pips.push(pe); }
+  for (let n = 0; n < ABS_MAX_UPG; n++) { const pe = document.createElement('i'); pe.className = n >= MAX_UPG ? 'pip x' : 'pip'; pipBox.appendChild(pe); pips.push(pe); }
   const cnt = document.createElement('span'); cnt.className = 'cnt'; pipBox.appendChild(cnt);
   b.appendChild(kb); b.appendChild(nm); b.appendChild(pipBox);
   b.addEventListener('click', () => { if (phase === 'playing') doUpgrade(k); b.blur(); });
   upgList.appendChild(b);
   return { b, nm, pips, cnt, k };
+});
+
+// ---- shard shop: raise one stat's cap by 1 (12 -> 19) ----
+const capRows = UPGRADES.map((k) => {
+  const b = document.createElement('button'); b.type = 'button';
+  const a = document.createElement('span'), c = document.createElement('span'); c.className = 'cost';
+  b.appendChild(a); b.appendChild(c);
+  b.addEventListener('click', () => {
+    if (phase === 'playing') { if (Net.state.online) Net.buyCap(k); else if (player.buyCap(k)) Snd.upgrade(); }
+    b.blur();
+  });
+  $('capList').appendChild(b);
+  return { b, a, c, k };
 });
 
 // ---- tank pictures for the evolve cards: a top-down drawing built from the class data ----
@@ -1226,10 +1287,12 @@ function updateHUD() {
   setHTML('board', rows.map((t) => `<div class="lb${t.me ? ' me' : ''}"><div class="lbrow"><span class="nm">${esc(t.label)}${t.verified ? Menu.VERIFIED : ''}</span><span class="lv">Lv ${t.level}</span></div><div class="lbbar"><i style="width:${t.f}%"></i></div></div>`).join(''));
 
   // upgrades (+ a red badge on the panel when you have points to spend)
-  const cap = p.bypass ? p.bypassCap : MAX_UPG;
-  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + cap + '|' + p.kind;
+  const capOf = (k) => (p.bypass ? p.bypassCap : p.caps[k]);
+  const key = p.points + '|' + UPGRADES.map((k) => p.upg[k]).join(',') + '|' + (p.bypass ? p.bypassCap : 0) + '|' + UPGRADES.map((k) => p.caps[k]).join(',') + '|' + p.shards + '|' + p.kind;
   if (cache.get('upg') !== key) {
     cache.set('upg', key);
+    saveWallet();
+    setText('shardHead', `Shards: ${p.shards}`);
     setText('upgHead', `Upgrade points: ${p.points}`);
     $('upgBox').classList.toggle('idle', p.points === 0);
     setText('upgBadge', p.points > 99 ? '99+' : String(p.points));
@@ -1240,11 +1303,24 @@ function updateHUD() {
       const r = upgRows[i], v = p.upg[k];
       r.nm.textContent = L.upgradeName(i, p.kind);
       r.b.title = (UPG_TIPS_KIND[p.kind] && UPG_TIPS_KIND[p.kind][k]) || UPG_TIPS[k];
+      const cap = capOf(k);
       r.b.disabled = p.points === 0 || v >= cap;
-      r.pips.forEach((el, n) => el.classList.toggle('on', n < v));
+      r.pips.forEach((el, n) => { el.classList.toggle('on', n < v); el.style.display = n >= MAX_UPG && n >= Math.max(cap, v) ? 'none' : ''; });   // pips past 12 show once unlocked
       r.cnt.textContent = v > MAX_UPG ? String(v) : '';
+      const cr = capRows[i], cost = L.capCost(p.caps[k]);
+      cr.b.style.display = p.bypass || !cost ? 'none' : '';
+      cr.a.textContent = `${L.upgradeName(i, p.kind)}: cap ${p.caps[k]} \u2192 ${p.caps[k] + 1}`;
+      cr.c.textContent = `${cost} shards`;
+      cr.b.disabled = p.shards < cost;
     });
   }
+
+  // global leaderboard: only FFA Online, only while this run has not touched the admin panel
+  if (Net.state.online && Net.state.clean && phase === 'playing' && Acc.state.profile && p.level > boardLevel && performance.now() - boardT > 4000) {
+    boardLevel = p.level; boardT = performance.now();
+    Acc.reportLevel(p.level);
+  }
+  if (!Net.state.online) boardLevel = 0;
 
   // evolve button badge + auto-open when a new evolution unlocks
   const ready = phase === 'playing' && !p.dead ? p.evolveOptions() : [];
