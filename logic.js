@@ -10,7 +10,7 @@ export const CFG = {
   NUM_BOTS: 14,
   MAX_BOTS: 80,
   MAX_BULLETS: 420,
-  MAX_LEVEL: 200,
+  MAX_LEVEL: 300,
   POINT_LEVELS: 60,    // you earn an upgrade point on every level up to this level
   SPIN_SPEED: 4.2,     // radians per second when Spin is on (clockwise)
   COMBAT_TIME: 15,     // seconds after shooting / being hit by a tank before you can Reset
@@ -32,6 +32,7 @@ export const UPGRADE_NAMES_KIND = {
 };
 export const upgradeName = (i, kind) => (UPGRADE_NAMES_KIND[kind] || UPGRADE_NAMES)[i];
 export const MAX_UPG = 12;          // every stat can be upgraded this far for free
+export const SLOW_F = .5;            // speed multiplier while slowed (Freezer bullets)
 export const ABS_MAX_UPG = 19;      // with shards, each stat's cap can be raised one level at a time up to this
 // ---- GLOBAL stat tuning (change these to rebalance every tank at once) ----
 export const STAT_GAIN = .85;       // global nerf: every upgrade level gives this share of what it used to
@@ -57,7 +58,7 @@ export const RAIL = {
   BEAM_HALF: 1.25,      // half-width of the beam's hit area (thicker than before)
 };
 
-// XP needed to go from level L to L+1. The sum for levels 1..199 is about 3.5 million.
+// XP needed to go from level L to L+1. The sum for levels 1..299 is about 11.9 million.
 export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
 
 // ---------------------------------------------------------------------------
@@ -68,85 +69,33 @@ export const xpNeed = (L) => Math.round(30 + 1.3125 * L * L);
 //       bullet health (octo beats penta). Shotguns have the highest of all. Damage does NOT depend on pen.
 // spread = random wobble for single-bullet guns; for pellet guns it is the half-angle of an even fan.
 // ---------------------------------------------------------------------------
+import { buildTree } from './tree.js';
+
 function mk(name, barrels, lvl, nxt, desc, o = {}) {
   return Object.assign({
     name, barrels, lvl, nxt, desc, admin: false,
     bw: .68, bl: 1.75, alt: false, spread: 0, pellets: 1, reload: 1, dmg: 1, bspeed: 1,
     bsize: 1, pen: 1, hp: 1, speed: 1, body: 1, gamma: 0, recoil: .35, spikes: 0, size: 1, life: 2.2,
-    rail: false, beamMult: 0, meleeResist: 1,     // rail = charge-and-fire beam tank; meleeResist = beam damage taken by melee tanks
+    rail: false, beamMult: 0, meleeResist: 1, beamWide: 1,     // rail = charge-and-fire beam tank; meleeResist = beam damage taken by melee tanks; beamWide = beam thickness
+    home: 0, slow: 0, frag: null,                  // home: bullets steer at enemies (rad/s)  slow: seconds their hits slow a tank  frag: { n, sub } bullets burst into fragments
+    from: [], tags: [], fam: '',
   }, o);
 }
 const fan = (n, total) => Array.from({ length: n }, (_, i) => [0, -total / 2 + i * total / (n - 1)]);
 const ring = (n) => Array.from({ length: n }, (_, i) => [0, i * 360 / n]);
 const row = (n, gap) => Array.from({ length: n }, (_, i) => [(i - (n - 1) / 2) * gap, 0]);
 
+const TREE_CLASSES = buildTree(mk, { fan, ring, row });
 export const CLASSES = {
-  basic: mk('Tank', [[0, 0]], 1, ['double', 'spammer', 'rammer', 'RAILGUN', 'STORM'], '', { recoil: .5 }),
+  ...TREE_CLASSES,
   STORM: mk('STORM', [[0, 0]], 1, [], 'the ultimate admin',
     { bw: 1.5, bl: 1.35, pellets: 6, spread: .0085, reload: .14, dmg: .9, bspeed: 2.4, gamma: 10, bsize: 3.15, pen: 4.1, recoil: 32, life: 2.8, size: 1.2, hp: .75, admin: true }),
-  // Energy-bar railgun: every shot costs part of the bar (1/2 with no upgrades, down to 1/3 at max Charge Speed) and fires a
-  // hitscan beam that pierces everything in a line. Beam range comes from Bullet Speed, Beam Power sets how well the beam
-  // punches through tanks with lots of Bullet Health (and how fast the bar refills).
-  // Glass cannon: very low health, and its beam only does a third of the damage to melee tanks (the ones with Body Damage).
-  RAILGUN: mk('Railgun', [[0, 0]], 120, [], 'piercing beam, energy bar',
-    { bw: .55, bl: 2.7, rail: true, beamMult: 13, meleeResist: .35, bspeed: 1.2, hp: .3, speed: .95, body: .5, size: 1.05, recoil: 22 }),
-  // ----- level 15
-  double: mk('Double', [[-.5, 0], [.5, 0]], 15, ['triple', 'flank'], 'twin barrels',
-    { bw: .5, bl: 1.7, alt: true, spread: .02, reload: .62, dmg: .8, bsize: .9, pen: .66, recoil: .3 }),
-  // ----- level 100
-  spammer: mk('Spammer', [[0, 0]], 15, ['streamer', 'shotgun'], 'rapid spray',
-    { bw: .95, bl: 1.3, spread: .07, reload: .3, dmg: .42, bspeed: 1.05, bsize: .7, pen: .5, recoil: .2 }),
-  rammer: mk('Rammer', [], 15, ['juggernaut', 'berserker'], 'spikes, no gun',
-    { hp: 1.4, speed: 1.2, body: 4.5, spikes: 8, recoil: 0 }),
-  // ----- level 30
-  triple: mk('Triple', fan(3, 44), 30, ['penta'], 'three-way shot',
-    { bw: .5, bl: 1.6, spread: .03, reload: .85, dmg: .65, bsize: .85, pen: .69, recoil: .4, life: 2.0 }),
-  flank: mk('Flank', [[0, 0], [0, 180]], 30, ['quad'], 'front + rear guns',
-    { bw: .6, bl: 1.6, reload: .8, dmg: .8, bsize: .9, pen: .66, recoil: .1 }),
-  streamer: mk('Streamer', [[0, 0]], 30, ['minigun'], 'very fast fire',
-    { bw: .8, bl: 1.7, spread: .06, reload: .18, dmg: .45, bspeed: 1.1, bsize: .7, pen: .5, recoil: .12, life: 1.8 }),
-  shotgun: mk('Shotgun', [[0, 0]], 30, ['blaster'], 'pellets + huge knockback',
-    { bw: 1.0, bl: 1.2, pellets: 5, spread: .26, reload: 2.4, dmg: .55, bspeed: 1.1, bsize: .8, pen: 2.0, recoil: 30, life: 1.0 }),
-  juggernaut: mk('Juggernaut', [], 30, ['titan'], 'huge and tough',
-    { hp: 2.2, speed: .9, body: 6, spikes: 10, size: 1.25, recoil: 0 }),
-  berserker: mk('Berserker', [], 30, ['reaper'], 'fast and deadly',
-    { hp: 1.5, speed: 1.7, body: 6, spikes: 8, recoil: 0 }),
-  // ----- level 45
-  penta: mk('Penta', fan(5, 100), 45, ['hexa'], 'five-way shot',
-    { bw: .45, bl: 1.5, spread: .03, reload: .9, dmg: .5, bsize: .8, pen: .75, recoil: .4, life: 1.8 }),
-  quad: mk('Quad', ring(4), 45, ['octo'], 'four directions',
-    { bw: .55, bl: 1.5, reload: .85, dmg: .7, bsize: .9, pen: .72, recoil: 0, life: 1.8 }),
-  minigun: mk('Minigun', row(3, .6), 45, ['gatling'], 'bullet hose',
-    { bw: .45, bl: 1.8, alt: true, spread: .06, reload: .16, dmg: .42, bspeed: 1.1, bsize: .65, pen: .55, recoil: .1, life: 1.8 }),
-  // ----- level 60
-  hexa: mk('Hexa', ring(6), 60, ['octo'], 'six directions',
-    { bw: .45, bl: 1.5, reload: .9, dmg: .5, bsize: .8, pen: .78, hp: 1.1, size: 1.05, recoil: 0, life: 1.8 }),
-  blaster: mk('Blaster', [[0, 0]], 60, ['devastator'], 'massive shotgun',
-    { bw: 1.2, bl: 1.3, pellets: 9, spread: .38, reload: 2.6, dmg: .5, bspeed: 1.15, bsize: .85, pen: 2.2, recoil: 48, life: 1.1, size: 1.1 }),
-  titan: mk('Titan', [], 60, ['doom'], 'unstoppable',
-    { hp: 3.2, speed: .95, body: 9, spikes: 12, size: 1.45, recoil: 0 }),
-  reaper: mk('Reaper', [], 60, ['doom'], 'blindingly fast',
-    { hp: 2.4, speed: 2.0, body: 9, spikes: 10, size: 1.15, recoil: 0 }),
-  // ----- level 75
-  octo: mk('Octo', ring(8), 75, ['deca'], 'eight directions',
-    { bw: .45, bl: 1.45, reload: .85, dmg: .5, bsize: .8, pen: .84, hp: 1.15, size: 1.08, recoil: 0, life: 1.7 }),
-  gatling: mk('Gatling', row(5, .4), 75, ['tempest'], 'relentless fire',
-    { bw: .36, bl: 1.85, alt: true, spread: .06, reload: .11, dmg: .42, bspeed: 1.15, bsize: .6, pen: .6, recoil: .1, life: 1.8 }),
-  // ----- level 90
-  deca: mk('Deca', ring(10), 90, ['ultra'], 'ten directions',
-    { bw: .42, bl: 1.4, reload: .85, dmg: .5, bsize: .78, pen: .9, hp: 1.25, size: 1.12, recoil: 0, life: 1.6 }),
-  devastator: mk('Devastator', [[0, 0]], 90, [], 'the ultimate shotgun',
-    { bw: 1.5, bl: 1.35, pellets: 4, spread: .03, reload: 8.0, dmg: .9, bspeed: 1.8, bsize: 3.0, pen: 2.4, recoil: 32, life: 1.0, size: 1.2, hp: .75 }),
-  // ----- level 100
-  tempest: mk('Tempest', row(7, .4), 100, [], 'a storm of bullets',
-    { bw: .32, bl: 2.0, alt: true, spread: .07, reload: .07, dmg: .4, bspeed: 1.2, bsize: .6, pen: .65, recoil: .1, life: 1.8, hp: 1.2, size: 1.1 }),
-  // ----- level 110
-  doom: mk('DOOM', [], 110, [], 'the end of everything',
-    { hp: 4.5, speed: 1.5, body: 14, spikes: 14, size: 1.7, recoil: 0 }),
-  // ----- level 130
-  ultra: mk('ULTRA', ring(16), 130, [], 'fires everywhere',
-    { bw: .4, bl: 1.3, spread: .02, reload: .9, dmg: .5, bsize: .72, pen: 1.08, hp: .9, size: 1.2, recoil: 0, life: 1.5 }),
 };
+CLASSES.basic.nxt.push('STORM');            // staff only (hidden from everyone else)
+// The whole tree lives in tree.js. Energy-bar railgun notes: every shot costs part of the bar (1/2 with no upgrades, down to 1/3 at max
+// Charge Speed) and fires a hitscan beam that pierces everything in a line. Beam range comes from Bullet Speed, Beam Power sets how well
+// the beam punches through tanks with lots of Bullet Health (and how fast the bar refills). Glass cannon: very low health, and its beam
+// only does a third of the damage to melee tanks (the ones with Body Damage).
 
 export function hsv(h, s, v) {
   h = ((h % 360) + 360) % 360;
@@ -459,6 +408,7 @@ export class Tank {
     this.combatUntil = -1;
     // per-tank permissions (set by main.js in single player, by the server online)
     this.god = false; this.bypass = false; this.bypassCap = 100; this.staffTanks = false; this.verified = false;
+    this.slowT = 0;                                    // slowed until this time (G.t)
     this.shards = 0;                                   // currency: kept through death and resets
     this.caps = { health: MAX_UPG, damage: MAX_UPG, bspeed: MAX_UPG, reload: MAX_UPG, move: MAX_UPG, bhealth: MAX_UPG };   // per-stat upgrade cap (raised with shards)
     this.inp = null;                                   // server: this player's latest input
@@ -469,7 +419,7 @@ export class Tank {
     this.level = 1; this.xp = 0; this.totalXp = 0; this.points = 0; this.pointsTotal = 0; this.kills = 0;
     this.upg = { health: 0, damage: 0, bspeed: 0, reload: 0, move: 0, bhealth: 0 };
     this.vx = 0; this.vz = 0; this.aim = 0; this.cool = 0; this.lastHit = -99; this.combatUntil = -1;
-    this.dead = false; this.killedBy = '';
+    this.dead = false; this.killedBy = ''; this.slowT = 0;
     this.recalc();
     this.hp = this.maxHp;
   }
@@ -605,7 +555,7 @@ export class Tank {
           gammaGrow: c.gamma > 0 ? (c.gamma * 6 / c.bspeed) : 0,
           gammaStartR: size / 2, gammaElapsed: 0,
           gammaDuration: c.gamma > 0 ? Math.max(0, (54 - size / 2) / Math.max(c.gamma * 6 / c.bspeed, .0001)) : 0,
-          dead: false, hex: this.bulletHex, i: 0,
+          dead: false, hex: this.bulletHex, i: 0, home: c.home, slow: c.slow, frag: c.frag,
         });
       }
       this.vx -= sb * recoil; this.vz -= cb * recoil;
@@ -927,6 +877,41 @@ function clashBullets(dt) {
   }
 }
 
+// Homing bullets (the stand-in for drones): every so often pick the nearest enemy tank in range, then turn towards it.
+function steerBullet(b, dt, list) {
+  b.tt = (b.tt || 0) - dt;
+  if (b.tt <= 0 || !b.tgt || b.tgt.dead) {
+    b.tt = .2; b.tgt = null;
+    let bd = 50 * 50;
+    for (const t of list) {
+      if (t === b.owner || t.dead) continue;
+      const dx = t.px - b.x, dz = t.pz - b.z, d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; b.tgt = t; }
+    }
+  }
+  const t = b.tgt, sp = Math.hypot(b.vx, b.vz);
+  if (!t || sp < 1e-3) return;
+  const cur = Math.atan2(b.vx, b.vz), want = Math.atan2(t.px - b.x, t.pz - b.z);
+  let d = want - cur; d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+  const a = cur + clamp(d, -b.home * dt, b.home * dt);
+  b.vx = Math.sin(a) * sp; b.vz = Math.cos(a) * sp;
+}
+// Cluster bullets burst into fragments when they run out of range or hit something (a fragment can carry its own burst: `sub`).
+function burst(b) {
+  const f = b.frag; b.frag = null;
+  if (!f) return;
+  const sp = Math.hypot(b.vx, b.vz) * .6 + 10;
+  for (let i = 0; i < f.n; i++) {
+    if (bullets.length >= CFG.MAX_BULLETS) break;
+    const a = (i / f.n) * Math.PI * 2 + rand(0, .5), r = Math.max(.12, b.r * .45);
+    bullets.push({
+      id: ++bulletSeq, owner: b.owner, x: b.x, y: b.y, z: b.z, vx: Math.sin(a) * sp, vz: Math.cos(a) * sp,
+      bh: b.bh * .4, dpb: b.dpb, size: r * 2, r, life: .5, gamma: 0, gammaMaxR: r, gammaGrow: 0, gammaStartR: r, gammaElapsed: 0, gammaDuration: 0,
+      dead: false, hex: b.hex, i: 0, home: 0, slow: 0, frag: f.sub || null,
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Main update. inp = { moveX, moveZ, aim (radians | null), spin (bool), shooting (bool) }
 // ---------------------------------------------------------------------------
@@ -958,7 +943,7 @@ function railTick(t, dt) {
 function fireBeam(t) {
   const c = CLASSES[t.cls], sx = Math.sin(t.aim), cz = Math.cos(t.aim), m = t.muzzleLen * t.sizeF;
   const x0 = t.px + sx * m, z0 = t.pz + cz * m, len = beamReach(t);
-  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * statEff(t.upg.bhealth)) * c.beamMult, half = RAIL.BEAM_HALF;   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
+  const dmg = 6 * c.pen * t.dmgPerBh * (1 + .04 * statEff(t.upg.bhealth)) * c.beamMult, half = RAIL.BEAM_HALF * (c.beamWide || 1);   // flat base damage (Beam Power only adds a little); the rest of Beam Power is penetration
   // Everything the beam can touch, nearest first. Enemy BULLETS shield what is behind them: the beam has "power" (Beam Power),
   // each bullet it crosses takes that much off the beam AND the beam takes the bullet's health off its power (like a bullet clash).
   // A weakened beam hits softer; at 0 it stops dead. So a high-Bullet-Health tank hides behind its own bullets, but you can aim through
@@ -1023,9 +1008,9 @@ const botMove = { x: 0, z: 0 };
 // accelerate towards the wanted direction, stay inside the arena and slide along walls.
 // The server uses this for everybody; clients also use it to predict their own tank.
 export function stepMove(t, mx, mz, dt) {
-  const f = Math.min(1, 5 * dt);
-  t.vx += (mx * t.speed - t.vx) * f;
-  t.vz += (mz * t.speed - t.vz) * f;
+  const f = Math.min(1, 5 * dt), sp = t.speed * (t.slowT > G.t ? SLOW_F : 1);
+  t.vx += (mx * sp - t.vx) * f;
+  t.vz += (mz * sp - t.vz) * f;
   const lim = ARENA - t.radius;
   t.px = clamp(t.px + t.vx * dt, -lim, lim);
   t.pz = clamp(t.pz + t.vz * dt, -lim, lim);
@@ -1137,8 +1122,9 @@ export function update(dt, inp) {
   // bullets
   const liveTanks = tanks.filter((t) => !t.dead);
   for (const b of bullets) {
+    if (b.home > 0) steerBullet(b, dt, liveTanks);
     b.x += b.vx * dt; b.z += b.vz * dt; b.life -= dt;
-    if (b.life <= 0 || Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA) { b.dead = true; continue; }
+    if (b.life <= 0 || Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA) { b.dead = true; if (b.life <= 0 && b.frag) burst(b); continue; }
     if (b.gamma > 0) {
       // Ease in, grow fastest through the middle, then ease out to the same size cap.
       b.gammaElapsed += dt;
@@ -1173,6 +1159,7 @@ export function update(dt, inp) {
         const m = t.radius + r, dx = t.px - b.x, dz = t.pz - b.z;
         if (Math.abs(dx) < m && Math.abs(dz) < m && dx * dx + dz * dz < m * m) {
           hurtTank(t, dmg, b.owner);
+          if (b.slow) t.slowT = Math.max(t.slowT, G.t + b.slow);
           const n = Math.hypot(b.vx, b.vz) || 1;
           t.vx += (b.vx / n) * .5; t.vz += (b.vz / n) * .5;           // small nudge only
           if (nearPlayer(t.px, t.pz)) emit({ t: 'hit', x: t.px, z: t.pz, src: t.id });
@@ -1180,7 +1167,7 @@ export function update(dt, inp) {
         }
       }
     }
-    if (hit) b.dead = true;
+    if (hit) { b.dead = true; if (b.frag) burst(b); }
   }
   clashBullets(dt);
   let w = 0;

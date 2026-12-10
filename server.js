@@ -336,7 +336,7 @@ function snapshot(c) {
     me: {
       hp: Math.round(me.hp), lv: me.level, xp: Math.round(me.xp), tx: Math.round(me.totalXp), pt: me.points, pp: me.pointsTotal,
       up: L.UPGRADES.map((k) => me.upg[k]), cls: CLS_INDEX[me.cls], kl: me.kills, cb: r1(me.combatLeft()),
-      cl: c.tainted ? 0 : 1, sd: me.shards, cp: L.UPGRADES.map((k) => me.caps[k]),
+      cl: c.tainted ? 0 : 1, sl: r1(Math.max(0, me.slowT - L.G.t)), sd: me.shards, cp: L.UPGRADES.map((k) => me.caps[k]),
       d: me.dead ? 1 : 0, kb: me.killedBy, by: me.bypass ? 1 : 0, cap: me.bypassCap, god: me.god ? 1 : 0, st: me.staffTanks ? 1 : 0,
     },
     tk, bl,

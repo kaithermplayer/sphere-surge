@@ -154,6 +154,7 @@ function applySnapshot(m) {
   if (key !== myKey) { myKey = key; player.recalc(); }
   player.hp = me.hp; player.kills = me.kl; player.combatUntil = G.t + me.cb;
   state.clean = me.cl !== 0;
+  player.slowT = G.t + (me.sl || 0);
   player.shards = me.sd || 0; UPGRADES.forEach((k, i) => { player.caps[k] = me.cp[i]; });
   player.bypass = !!me.by; player.bypassCap = me.cap; player.god = !!me.god; player.staffTanks = !!me.st;
   const wasDead = player.dead;
