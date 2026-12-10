@@ -1204,6 +1204,117 @@ function drawTankIcon(cv, key) {
   disc(cx, cy, .6 * S, cap(1));
 }
 
+// ---------------------------------------------------------------------------
+// Tank Index (main menu): look up any tank, see what it evolved from and what it can become. Click a tank to jump to it.
+// ---------------------------------------------------------------------------
+const idxHist = [];
+let idxKey = 'basic';
+const idxVisible = (k) => !!CLASSES[k] && (!CLASSES[k].admin || Acc.can('panel'));        // staff-only tanks stay hidden from everyone else
+const idxFrom = (k) => (CLASSES[k].from || []).filter(idxVisible);
+const idxInto = (k) => CLASSES[k].nxt.filter(idxVisible);
+function idxRoute(target) {                                           // shortest way from Default to this tank
+  const prev = new Map([['basic', null]]), q = ['basic'];
+  while (q.length) {
+    const k = q.shift();
+    if (k === target) break;
+    for (const n of idxInto(k)) if (!prev.has(n)) { prev.set(n, k); q.push(n); }
+  }
+  if (!prev.has(target)) return [];
+  const path = [];
+  for (let k = target; k !== null; k = prev.get(k)) path.unshift(k);
+  return path;
+}
+function idxSpecial(c) {
+  const out = [];
+  if (c.rail) out.push('railgun beam');
+  if (c.home > 0) out.push('shots steer at enemies (drone stand-in)');
+  if (c.slow > 0) out.push('slows what it hits');
+  if (c.frag) out.push('bullets burst into fragments');
+  if (c.pellets > 1) out.push(`${c.pellets} pellets per shot`);
+  if (c.spikes > 0) out.push(`${c.spikes} spikes`);
+  return out;
+}
+function idxChip(key) {
+  const c = CLASSES[key], b = document.createElement('button');
+  b.type = 'button'; b.className = 'idx-chip'; b.title = c.name;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; drawTankIcon(cv, key);
+  const nm = document.createElement('span'); nm.textContent = c.name;
+  const lv = document.createElement('em'); lv.textContent = `Lv ${c.lvl}`;
+  b.append(cv, nm, lv);
+  b.addEventListener('click', () => idxShow(key));
+  return b;
+}
+function idxSection(view, title, keys, none) {
+  const h = document.createElement('div'); h.className = 'idx-sec'; h.textContent = title; view.appendChild(h);
+  if (!keys.length) { const p = document.createElement('div'); p.className = 'idx-none'; p.textContent = none; view.appendChild(p); return; }
+  const list = document.createElement('div'); list.className = 'idx-list';
+  for (const k of keys) list.appendChild(idxChip(k));
+  view.appendChild(list);
+}
+function idxShow(key, push = true) {
+  if (!idxVisible(key)) key = 'basic';
+  if (push && key !== idxKey) idxHist.push(idxKey);
+  idxKey = key;
+  const c = CLASSES[key], view = $('idxView');
+  view.innerHTML = '';
+  const top = document.createElement('div'); top.className = 'idx-top';
+  const cv = document.createElement('canvas'); cv.width = cv.height = 112; drawTankIcon(cv, key);
+  const info = document.createElement('div');
+  const h = document.createElement('h3'); h.textContent = c.name;
+  const p1 = document.createElement('p'); p1.textContent = `${c.desc} · unlocks at level ${c.lvl}` + (c.barrels.length ? ` · ${c.barrels.length} barrel${c.barrels.length === 1 ? '' : 's'}` : ' · no gun (body damage)');
+  info.append(h, p1);
+  const sp = idxSpecial(c);
+  if (sp.length) { const p2 = document.createElement('p'); p2.textContent = sp.join(' · '); info.appendChild(p2); }
+  if (c.tags && c.tags.length) { const p3 = document.createElement('p'); p3.textContent = `Original ability: ${c.tags.join(', ')} (not in this game yet)`; info.appendChild(p3); }
+  top.append(cv, info); view.appendChild(top);
+  const route = idxRoute(key);
+  if (route.length > 1) {
+    const h2 = document.createElement('div'); h2.className = 'idx-sec'; h2.textContent = 'Route from Default'; view.appendChild(h2);
+    const r = document.createElement('div'); r.className = 'idx-route';
+    route.forEach((k, i) => {
+      if (i) r.appendChild(document.createTextNode('→'));
+      if (k === key) { const b = document.createElement('b'); b.textContent = CLASSES[k].name; r.appendChild(b); }
+      else { const b = document.createElement('button'); b.type = 'button'; b.textContent = CLASSES[k].name; b.addEventListener('click', () => idxShow(k)); r.appendChild(b); }
+    });
+    view.appendChild(r);
+  }
+  idxSection(view, 'Evolves from', idxFrom(key), key === 'basic' ? 'The starting tank.' : 'Nothing: this tank is not reachable.');
+  idxSection(view, 'Can evolve into', idxInto(key), 'Final form: nothing beyond this.');
+  $('idxBack').disabled = !idxHist.length;
+}
+function idxSearchRun() {
+  const q = $('idxSearch').value.trim().toLowerCase(), box = $('idxResults');
+  box.innerHTML = '';
+  if (!q) { box.classList.add('hidden'); return; }
+  const keys = Object.keys(CLASSES).filter(idxVisible);
+  const score = (k) => { const c = CLASSES[k], n = c.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : (c.desc || '').toLowerCase().includes(q) ? 3 : 9; };
+  const hits = keys.filter((k) => score(k) < 9).sort((a, b) => score(a) - score(b) || CLASSES[a].lvl - CLASSES[b].lvl).slice(0, 12);
+  box.classList.remove('hidden');
+  if (!hits.length) { const p = document.createElement('div'); p.className = 'idx-none'; p.textContent = 'No tank by that name.'; box.appendChild(p); return; }
+  for (const k of hits) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'idx-res';
+    const cv = document.createElement('canvas'); cv.width = cv.height = 36; drawTankIcon(cv, k);
+    const nm = document.createElement('span'); nm.textContent = CLASSES[k].name;
+    const lv = document.createElement('em'); lv.textContent = `${CLASSES[k].desc} · Lv ${CLASSES[k].lvl}`;
+    b.append(cv, nm, lv);
+    b.addEventListener('click', () => { $('idxSearch').value = ''; box.classList.add('hidden'); idxShow(k); });
+    box.appendChild(b);
+  }
+}
+function openIndex() {
+  $('indexModal').classList.remove('hidden');
+  $('idxSearch').value = ''; $('idxResults').classList.add('hidden');
+  idxShow(idxVisible(idxKey) ? idxKey : 'basic', false);
+}
+$('navIndex').addEventListener('click', openIndex);
+$('idxSearch').addEventListener('input', idxSearchRun);
+$('idxSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { const first = $('idxResults').querySelector('.idx-res'); if (first) first.click(); }
+  if (e.key !== 'Escape') e.stopPropagation();                         // typing here must never reach the game's controls (Esc still closes the window)
+});
+$('idxBack').addEventListener('click', () => { if (idxHist.length) idxShow(idxHist.pop(), false); });
+$('idxHome').addEventListener('click', () => idxShow('basic'));
+
 function renderEvoPanel() {
   if (!evoOpen) return;
   const p = player;

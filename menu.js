@@ -42,7 +42,7 @@ export function playerName() {
 }
 
 // ---------------------------------------------------------------- pop-ups
-const modals = { auth: $('authModal'), profile: $('profileModal'), how: $('howModal'), owner: $('ownerModal'), board: $('boardModal') };
+const modals = { auth: $('authModal'), profile: $('profileModal'), how: $('howModal'), owner: $('ownerModal'), board: $('boardModal'), index: $('indexModal') };
 export const modalOpen = () => Object.values(modals).some((m) => !m.classList.contains('hidden'));
 // while connecting to a server: lock the mode list and say what is happening
 export function setBusy(on, text) {
@@ -52,7 +52,7 @@ export function setBusy(on, text) {
 }
 
 export function closeTopModal() {
-  for (const k of ['auth', 'profile', 'how', 'owner', 'board']) if (!modals[k].classList.contains('hidden')) { closeModal(k); return true; }
+  for (const k of ['auth', 'profile', 'how', 'owner', 'board', 'index']) if (!modals[k].classList.contains('hidden')) { closeModal(k); return true; }
   if (!$('modeView').classList.contains('hidden')) { showMain(); return true; }       // Esc goes back from the mode list
   return false;
 }
