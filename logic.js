@@ -36,7 +36,7 @@ export const SLOW_F = .5;            // speed multiplier while slowed (Freezer b
 export const ABS_MAX_UPG = 19;      // with shards, each stat's cap can be raised one level at a time up to this
 // ---- GLOBAL stat tuning (change these to rebalance every tank at once) ----
 export const STAT_GAIN = .85;       // global nerf: every upgrade level gives this share of what it used to
-export const SOFT_SLOPE = .15;      // levels above MAX_UPG only count this much (so 13-19 are worth very little next to 1-12)
+export const SOFT_SLOPE = .25;      // levels above MAX_UPG only count this much (so 13-19 are worth very little next to 1-12)
 // What an upgrade level is worth in the stat formulas. 1..12 count fully; each level past 12 adds only SOFT_SLOPE of one.
 // Past ABS_MAX_UPG nobody gets there with shards: only admins using "bypass the limit" (and bots they spawn), so those count in full.
 export const statEff = (n) => (n <= MAX_UPG ? n : n <= ABS_MAX_UPG ? MAX_UPG + (n - MAX_UPG) * SOFT_SLOPE : MAX_UPG + (ABS_MAX_UPG - MAX_UPG) * SOFT_SLOPE + (n - ABS_MAX_UPG)) * STAT_GAIN;
@@ -48,14 +48,14 @@ export const shardsForShape = (k) => (k >= 3 ? k - 2 : 0);                      
 // Railgun energy bar tuning (Charge Speed reads as upg.reload, Beam Power as upg.bhealth)
 export const RAIL = {
   COST_START: 1 / 2,    // share of the bar one shot costs with no upgrades
-  COST_MAX: 1 / 3,      // ...and with Charge Speed maxed: the bar holds 3 shots at best
-  PEN_MULT: 1.6,        // beam power vs bullets: Beam Power x this is what the beam has to burn through enemy bullets (see fireBeam)
-  CD_START: 1.5,        // seconds between shots with no upgrades
-  CD_MAX: .5,           // ...and with Charge Speed maxed
-  REGEN_DELAY: 3,       // seconds without firing before the bar refills
+  COST_MAX: 1 / 5,      // ...and with Charge Speed maxed: the bar holds 3 shots at best
+  PEN_MULT: 3.0,        // beam power vs bullets: Beam Power x this is what the beam has to burn through enemy bullets (see fireBeam)
+  CD_START: 2.0,        // seconds between shots with no upgrades
+  CD_MAX: 1.0,           // ...and with Charge Speed maxed
+  REGEN_DELAY: 1,       // seconds without firing before the bar refills
   REGEN_BASE: .15,      // bar refilled per second (1 = whole bar)...
   REGEN_PER_POWER: .05, // ...plus this much per Beam Power point
-  BEAM_HALF: 1.25,      // half-width of the beam's hit area (thicker than before)
+  BEAM_HALF: 1.5,      // half-width of the beam's hit area (thicker than before)
 };
 
 // XP needed to go from level L to L+1. The sum for levels 1..299 is about 11.9 million.
